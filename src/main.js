@@ -8,6 +8,7 @@ import { loadCardAssets, getCardURL, makeCardMesh, setCardVisualState, releaseCa
 import { createScene, easeOut, easeInOut, lin } from './scene.js';
 import { createVfx } from './vfx.js';
 import { createSession, loadSavedRoom } from './network.js';
+import { entryMood, trickEvents } from './moods.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -49,6 +50,13 @@ let trickSweepPromise = null;
 let dragGhost = null;
 let lastDropPoint = null;
 
+// Resolve after `p`, or after `ms` at the latest (a hidden tab pauses the
+// render loop, so animation promises must never be able to stall the table).
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((r) => setTimeout(r, ms * SPEED))]);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms * SPEED));
+
 function buzz(ms) {
   try { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); } catch {}
 }
@@ -66,7 +74,43 @@ function seatMedallionPos(seat) {
   return seatPos(seat, 2.08, TABLE_Y + 0.045);
 }
 function seatLabelAnchor(seat) {
-  return seatPos(seat, 2.72, TABLE_Y + 0.72);
+  return compactLabels ? seatPos(seat, 3.05, TABLE_Y + 0.55) : seatPos(seat, 2.72, TABLE_Y + 0.72);
+}
+
+// Many players on a narrow screen: one-line seat tags pushed off the felt.
+let compactLabels = false;
+function updateCompactLabels() {
+  const n = view?.n ?? 0;
+  const w = window.innerWidth;
+  compactLabels = (n >= 6 && w < 760) || (n >= 5 && w < 420);
+  $('#seat-labels').classList.toggle('compact', compactLabels);
+}
+
+// Push overlapping seat tags apart (boxes are bottom-centre anchored).
+function relaxLabels(items, w, h, topSafe, botSafe) {
+  for (let pass = 0; pass < 6; pass++) {
+    let moved = false;
+    for (let a = 0; a < items.length; a++) {
+      for (let b = a + 1; b < items.length; b++) {
+        const A = items[a];
+        const B = items[b];
+        const ox = (A.w + B.w) / 2 + 4 - Math.abs(A.x - B.x);
+        const oy = (A.h + B.h) / 2 + 4 - Math.abs((A.y - A.h / 2) - (B.y - B.h / 2));
+        if (ox <= 0 || oy <= 0) continue;
+        const dy = oy;
+        moved = true;
+        const upper = A.y <= B.y ? A : B;
+        const lower = upper === A ? B : A;
+        upper.y -= dy / 2;
+        lower.y += dy / 2;
+      }
+    }
+    for (const it of items) {
+      it.x = Math.max(it.w / 2 + 4, Math.min(w - it.w / 2 - 4, it.x));
+      it.y = Math.max(topSafe + it.h, Math.min(botSafe, it.y));
+    }
+    if (!moved) break;
+  }
 }
 
 // --- Frame Loop Hook: Medallion Animation, Leading Card Halo Pulse, Projected Seat Labels ---
@@ -97,18 +141,28 @@ onFrame((dt, t) => {
   // Project 3D seat anchors onto 2D overlay badges
   const w = window.innerWidth;
   const h = window.innerHeight;
-  const topSafe = 106;
+  const hudBottom = $('#hud-top').getBoundingClientRect().bottom || 60;
+  const topSafe = Math.max(56, hudBottom + 6);
   const botSafe = Math.max(165, h - 180);
+  const items = [];
   view.players.forEach((p, i) => {
     const lab = seatLabels[i];
     if (!lab || i === view.you) return;
     proj.copy(seatLabelAnchor(i));
     world.localToWorld(proj);
     proj.project(camera);
-    const sx = Math.max(70, Math.min(w - 70, (proj.x * 0.5 + 0.5) * w));
-    const sy = Math.max(topSafe, Math.min(botSafe, (-proj.y * 0.5 + 0.5) * h));
-    lab.style.transform = `translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px) translate(-50%,-100%)`;
+    items.push({
+      lab,
+      x: (proj.x * 0.5 + 0.5) * w,
+      y: (-proj.y * 0.5 + 0.5) * h,
+      w: lab.offsetWidth || 120,
+      h: lab.offsetHeight || 40,
+    });
   });
+  relaxLabels(items, w, h, topSafe, botSafe);
+  for (const it of items) {
+    it.lab.style.transform = `translate(${it.x.toFixed(1)}px,${it.y.toFixed(1)}px) translate(-50%,-100%)`;
+  }
 });
 
 // --- Build / Clear 3D Cast & Table Cards ---
@@ -256,12 +310,130 @@ function spawnTableCard(play, v, orderIdx) {
 
   let fullAnim = landPromise;
   if (card.t !== 's') {
-    fullAnim = landPromise.then(() => vfx.runSpecial(card.t, to, tig, fxMode));
+    const mood = entryMood(v.trick.slice(0, orderIdx), play, moodContext(v));
+    rec.mood = mood;
+    fullAnim = landPromise.then(() => vfx.runSpecial(card.t, to, tig, fxMode, mood, {
+      onHunt: () => flinchKing(),
+    }));
   }
   pendingAnims.push(fullAnim);
   fullAnim.finally(() => {
     pendingAnims = pendingAnims.filter((p) => p !== fullAnim);
   });
+}
+
+// Bids and tricks won as they stood while the current trick was being played.
+// In the trickEnd view the winner's count already includes this trick.
+function moodContext(v) {
+  const won = v.won.slice();
+  if (v.phase === 'trickEnd' && v.trickWinner != null) won[v.trickWinner] = Math.max(0, won[v.trickWinner] - 1);
+  return { n: v.n, bids: v.bids, won };
+}
+
+// The Pirate King card on the table flinches when a mermaid comes for him.
+function flinchKing() {
+  const rec = [...tableCards.values()].find((r) => r.card.t === 'sk');
+  if (!rec) return;
+  const m = rec.mesh;
+  const z0 = m.rotation.z;
+  tween(0.5, (k) => {
+    m.rotation.z = z0 + Math.sin(k * Math.PI * 6) * 0.12 * (1 - k);
+    m.scale.setScalar(1 - Math.sin(k * Math.PI) * 0.12);
+  }, lin).then(() => { m.rotation.z = z0; });
+}
+
+function recAt(trick, idx) {
+  const play = trick[idx];
+  return play ? tableCards.get(play.card.id) : null;
+}
+
+function medallionPos(seat) {
+  return medallions[seat]?.position.clone() ?? seatMedallionPos(seat);
+}
+
+// Squash a table card down (beaten / caught) in place.
+function deflateCard(rec, to = 0.72, dur = 0.34) {
+  if (!rec) return Promise.resolve();
+  const m = rec.mesh;
+  const s0 = m.scale.x;
+  const y0 = m.position.y;
+  return tween(dur, (k) => {
+    m.scale.set(s0 + (to - s0) * k, s0 + (to * 0.82 - s0) * k, s0);
+    m.position.y = y0 - 0.04 * k;
+  }, easeOut);
+}
+
+// Situational trick-end beats: who got caught, who over-bid, who hit exactly.
+async function playTrickOutcome(v, w) {
+  const events = trickEvents(v.trick, { bids: v.bids, won: v.won }, w);
+  if (!events.length) return;
+  const showFx = fxMode !== 'off';
+  const isMe = (seat) => seat === v.you;
+  const who = (seat) => (isMe(seat) ? '내' : `${v.players[seat].name}`);
+
+  for (const e of events) {
+    if (!view || view.phase !== 'trickEnd') return;
+    if (e.type === 'mermaidCatchesKing') {
+      const sk = recAt(v.trick, e.skIdx);
+      const mer = recAt(v.trick, e.winIdx);
+      vfx.showBanner('🧜‍♀️ 머메이드가 해적왕을 잡았다!', '해적왕 포획 보너스 +50', '#85f2e6', 1500);
+      if (showFx && sk && mer) {
+        deflateCard(sk, 0.55, 0.4);
+        await vfx.kingShrink(sk.to, mer.to, fxMode);
+        vfx.coinsTo(sk.to, medallionPos(w), 3);
+        await vfx.popStandee('mer-joy', mer.to, { scale: 0.8, motion: 'joy', mode: fxMode });
+      }
+    } else if (e.type === 'kingCatchesPirates') {
+      const sk = recAt(v.trick, e.winIdx);
+      const n = e.pirIdxs.length;
+      vfx.showBanner(`👑 해적 ${n}명 포획!`, `보너스 +${30 * n}`, '#ffe07d', 1300);
+      if (showFx && sk) {
+        const first = recAt(v.trick, e.pirIdxs[0]);
+        if (first) vfx.popStandee(first.card.t === 'tig' ? 'tig-sad' : 'pir-sad', first.to, { scale: 0.7, motion: 'sad', hold: 0.5, mode: fxMode });
+        for (const i of e.pirIdxs) {
+          const pr = recAt(v.trick, i);
+          if (!pr) continue;
+          sfx.bow();
+          deflateCard(pr, 0.6, 0.3);
+          vfx.coinsTo(pr.to, sk.to, 1);
+          await sleep(fxMode === 'fast' ? 120 : 260);
+        }
+        await sleep(200);
+      }
+    } else if (e.type === 'overtaken') {
+      if (showFx) {
+        const sadKey = { pir: 'pir-sad', tig: 'tig-sad', mer: 'mer-sad' };
+        const r0 = recAt(v.trick, e.idxs[0]);
+        if (r0 && sadKey[r0.card.t]) vfx.popStandee(sadKey[r0.card.t], r0.to, { scale: 0.7, motion: 'sad', hold: 0.45, mode: fxMode });
+        e.idxs.forEach((i) => {
+          const r = recAt(v.trick, i);
+          deflateCard(r, 0.78, 0.3);
+          if (r) vfx.particleBurst(r.to.clone().add(new THREE.Vector3(0, 0.25, 0)), 'mist', 4, {
+            color: 0xb9b4aa, speed: 0.6, up: 0.6, size: 0.35, gravity: 0.2, additive: false, opacity: 0.45, life: 0.6,
+          });
+        });
+        await sleep(fxMode === 'full' ? 650 : 260);
+      }
+    } else if (e.type === 'allEscape') {
+      const r = recAt(v.trick, e.idx);
+      if (showFx && r) vfx.popStandee('esc-panic', r.to, { scale: 0.75, motion: 'panic', hold: 0.6, mode: fxMode });
+      vfx.showBanner('🚣 모두 백기!', `${who(w)} 어쩔 수 없이 트릭을 가져간다`, '#8bf0cd', 1300);
+      if (!isMe(w)) saySeat(w, '어... 내가?', 1300);
+      await sleep(fxMode === 'full' ? 900 : 300);
+    } else if (e.type === 'exact') {
+      if (showFx) vfx.targetHit(medallionPos(e.seat));
+      const wr = recAt(v.trick, SK.trickWinner(v.trick));
+      if (showFx && wr && wr.card.t === 'pir') await vfx.popStandee('pir-cheer', wr.to, { scale: 0.75, motion: 'joy', hold: 0.55, mode: fxMode });
+      if (isMe(e.seat)) vfx.showBanner('🎯 예측 달성!', '이제부터는 지면 됩니다', '#9cffb8', 1200);
+      else saySeat(e.seat, '🎯 딱 맞췄다!', 1300);
+    } else if (e.type === 'bust' || e.type === 'zeroBust') {
+      const zero = e.type === 'zeroBust';
+      if (showFx) vfx.bustCloud(medallionPos(e.seat), zero);
+      const text = zero ? '0 예측이 깨졌다...' : '💥 예측 초과...';
+      if (isMe(e.seat)) vfx.showBanner(text, zero ? '이번 라운드는 감점' : '원치 않는 트릭을 가져왔다', '#9fb3c8', 1300);
+      else saySeat(e.seat, text, 1400);
+    }
+  }
 }
 
 function triggerTrickEndSweep(v) {
@@ -287,7 +459,9 @@ function triggerTrickEndSweep(v) {
     bounceMedallion(w, true);
     if (w !== v.you) saySeat(w, bonus ? `보너스 +${bonus}!` : '내 트릭!', 1300);
 
-    await new Promise((r) => setTimeout(r, 680 * SPEED));
+    await sleep(380);
+    await withTimeout(playTrickOutcome(v, w), 4000);
+    await sleep(480);
     if (!view || view.phase !== 'trickEnd') return;
 
     const dest = w === v.you
@@ -311,6 +485,7 @@ function triggerTrickEndSweep(v) {
   trickSweepPromise = p;
   p.finally(() => {
     if (trickSweepPromise === p) trickSweepPromise = null;
+    session.trickAnimDone(key);
   });
 }
 
@@ -318,11 +493,11 @@ function triggerTrickEndSweep(v) {
 const session = createSession({
   getSpeed: () => SPEED,
   waitBeforeBotTurn: async () => {
-    if (pendingAnims.length) await Promise.all(pendingAnims.slice());
+    if (pendingAnims.length) await withTimeout(Promise.all(pendingAnims.slice()), 4000);
   },
   waitBeforeFinishTrick: async () => {
-    if (trickSweepPromise) await trickSweepPromise;
-    else if (pendingAnims.length) await Promise.all(pendingAnims.slice());
+    if (trickSweepPromise) await withTimeout(trickSweepPromise, 8000);
+    else if (pendingAnims.length) await withTimeout(Promise.all(pendingAnims.slice()), 4000);
   },
   onStatusMsg: (msg) => {
     noticeText = msg;
@@ -470,6 +645,7 @@ function cardShortLabel(play) {
 }
 
 function updateSeatLabels(v) {
+  updateCompactLabels();
   const leadingSeat = v.trick.length ? v.trick[SK.trickWinner(v.trick)].seat : -1;
   const playBySeat = new Map(v.trick.map((p) => [p.seat, p]));
   v.players.forEach((p, i) => {
@@ -482,7 +658,7 @@ function updateSeatLabels(v) {
     lab.classList.toggle('leading', isLeading);
 
     const nameEl = lab.querySelector('.seat-name');
-    nameEl.textContent = p.name + (p.bot ? ' 🤖' : '');
+    nameEl.textContent = p.name + (p.bot && !compactLabels ? ' 🤖' : '');
     if (laid) {
       const cb = document.createElement('span');
       cb.className = 'seat-card-chip' + (isLeading ? ' win' : '');
@@ -502,7 +678,13 @@ function updateSeatLabels(v) {
     }
 
     const metaEl = lab.querySelector('.seat-meta');
-    if (v.phase === 'bid') {
+    if (compactLabels) {
+      if (v.phase === 'bid') metaEl.textContent = v.bidsIn[i] ? '예측 완료' : '고민 중';
+      else {
+        const cls = v.won[i] === v.bids[i] ? 'hit' : v.won[i] > v.bids[i] ? 'over' : '';
+        metaEl.innerHTML = `<span class="${cls}">승 ${v.won[i]}/${v.bids[i]}</span> · ${v.scores[i]}점`;
+      }
+    } else if (v.phase === 'bid') {
       metaEl.textContent = (v.bidsIn[i] ? '예측 완료' : '고민 중...') + ` · ${v.counts[i]}장`;
     } else {
       const cls = v.won[i] === v.bids[i] ? 'hit' : v.won[i] > v.bids[i] ? 'over' : '';
@@ -1047,7 +1229,10 @@ function runAutoStep(v) {
 }
 
 window.addEventListener('resize', () => {
-  if (view) layoutHand();
+  if (view) {
+    layoutHand();
+    updateSeatLabels(view);
+  }
 });
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => { if (view) layoutHand(); }).observe($('#hand-dock'));
@@ -1085,7 +1270,7 @@ async function boot() {
   window.__pt3d = {
     sceneApi, vfx, session, SK,
     getView: () => view,
-    demoSpecial: (kind = 'sk', as = 'pir') => vfx.runSpecial(kind, new THREE.Vector3(0, TABLE_Y + 0.04, 0), as, fxMode),
+    demoSpecial: (kind = 'sk', as = 'pir', mood = 'proud') => vfx.runSpecial(kind, new THREE.Vector3(0, TABLE_Y + 0.04, 0), as, fxMode, mood),
   };
 
   const invitedRoom = params.get('room');

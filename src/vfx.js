@@ -18,6 +18,26 @@ const STANDEE_URLS = {
   esc: './assets/standee-esc.png',
 };
 
+// Expression art for situational moods: key = '<kind>-<expression>',
+// file = assets/moods/standee-<key>.webp. Swap a file to change a face.
+const MOOD_ART_KEYS = [
+  'pir-smug', 'pir-scared', 'pir-crouch', 'pir-cheer', 'pir-sad',
+  'sk-scared', 'sk-sad', 'mer-hunt', 'mer-sad', 'mer-joy', 'tig-sad', 'esc-panic',
+];
+for (const key of MOOD_ART_KEYS) STANDEE_URLS[key] = `./assets/moods/standee-${key}.webp`;
+
+// Which expression a card wears for an entry mood (missing = the card's own art).
+const MOOD_ART = {
+  'pir:steal': 'pir-smug',
+  'pir:sweat': 'pir-scared',
+  'pir:dumped': 'pir-crouch',
+  'sk:sweat': 'sk-scared',
+  'sk:scared': 'sk-scared',
+  'mer:hunt': 'mer-hunt',
+  'mer:dumped': 'mer-sad',
+  'tig:dumped': 'tig-sad',
+};
+
 // --- Procedural Particle & Ribbon Textures (created once) ---
 const texGlow = canvasTex(64, 64, (g, w, h) => {
   const gr = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
@@ -351,9 +371,12 @@ export function createVfx(sceneApi, bannerEl) {
     });
   }
 
+  // Base standees gate the title screen; expression art streams in behind it.
   function preloadStandees() {
-    return Promise.all(Object.keys(STANDEE_URLS).map(loadTex));
+    MOOD_ART_KEYS.forEach((key) => loadTex(key));
+    return Promise.all(Object.keys(STANDEE_URLS).filter((k) => !k.includes('-')).map(loadTex));
   }
+  const hasArt = (key) => !!standeeTex[key];
 
   const STANDEE_META = {
     pir: { height: 2.05, glowColor: 0xffa84c, edgeColor: 0xf0be54 },
@@ -363,10 +386,12 @@ export function createVfx(sceneApi, bannerEl) {
     esc: { height: 1.92, glowColor: 0x6ce3bd, edgeColor: 0x6ce0ba },
   };
 
-  function getStandee(kind) {
-    if (standeePool[kind]) return standeePool[kind];
-    const meta = STANDEE_META[kind];
-    const tex = standeeTex[kind] || texLoader.load(STANDEE_URLS[kind]);
+  function getStandee(key) {
+    if (standeePool[key]) return standeePool[key];
+    const kind = key.split('-')[0];
+    const isBase = key === kind;
+    const meta = isBase ? STANDEE_META[kind] : { ...STANDEE_META[kind], sunburst: false, miniFlag: false };
+    const tex = standeeTex[key] || texLoader.load(STANDEE_URLS[key]);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
 
@@ -395,8 +420,11 @@ export function createVfx(sceneApi, bannerEl) {
     figure.position.y = 0.09;
     root.add(figure);
 
-    const aspect = 432 / 604; // Matches our generated standee PNG aspect
-    const H = meta.height;
+    // Base standees are portrait cut-outs; expression art is mostly wider busts,
+    // so fit those into the same footprint.
+    const img = tex.image;
+    const aspect = isBase || !img?.width ? 432 / 604 : img.width / img.height;
+    const H = isBase ? meta.height : Math.min(meta.height * 0.92, 1.95 / aspect);
     const W = H * aspect;
     const planeGeo = new THREE.PlaneGeometry(W, H);
 
@@ -419,7 +447,7 @@ export function createVfx(sceneApi, bannerEl) {
     figure.add(front);
 
     // Physical 2.5D thickness slices (solid gold/cream die-cut edge using RGBA silhouette mask!)
-    const maskTex = standeeMaskTex[kind] || tex;
+    const maskTex = standeeMaskTex[key] || tex;
     const edgeMat = new THREE.MeshStandardMaterial({
       color: meta.edgeColor,
       map: maskTex,
@@ -475,10 +503,13 @@ export function createVfx(sceneApi, bannerEl) {
     }
 
     root.userData = {
-      pedestal, figure, sunburst, miniFlag,
+      pedestal, figure, sunburst, miniFlag, frontMat,
       reset() {
         root.rotation.set(0, 0, 0);
         root.scale.set(1, 1, 1);
+        frontMat.color.setHex(0xffffff);
+        frontMat.emissiveIntensity = 0.26;
+        if (sunburst) sunburst.visible = true;
         figure.position.set(0, 0.09, 0);
         figure.rotation.set(0, 0, 0);
         figure.scale.set(1, 1, 1);
@@ -487,7 +518,7 @@ export function createVfx(sceneApi, bannerEl) {
         if (miniFlag) { miniFlag.visible = false; miniFlag.rotation.set(0, 0, 0); }
       },
     };
-    standeePool[kind] = root;
+    standeePool[key] = root;
     return root;
   }
 
@@ -698,35 +729,130 @@ export function createVfx(sceneApi, bannerEl) {
     },
   };
 
-  function runSpecial(kind, pos, as, mode = 'full') {
+  // --- Situational moods (see moods.js) ---
+  // Titles per mood; '*' is the fallback for any card kind.
+  const NAME = { pir: '해적', sk: '해적왕', mer: '머메이드', tig: '호랑이', esc: '백기' };
+  const MOOD_TITLES = {
+    steal: (kind) => [`💥 막판 강탈! ${NAME[kind]}`, '마지막 순서에 판을 뒤집는다'],
+    hunt: () => ['🧜‍♀️ 머메이드의 사냥!', '해적왕이 움찔한다'],
+    sweat: (kind) => [`💦 ${NAME[kind]}... 이기면 안 되는데`, '예측을 이미 채웠는데 앞서 버렸다'],
+    scared: () => ['😱 해적왕... 앗, 인어가!', '이미 머메이드가 기다리고 있다'],
+    dumped: (kind) => [`😔 쭈그리 ${NAME[kind]}`, '이미 기운 판에 슬쩍 버린다'],
+  };
+  const MOOD_TIMING = {
+    sweat: { durMul: 1.0 },
+    scared: { durMul: 1.0 },
+    dumped: { enterT: 0.22, dur: 0.5, exitT: 0.2 },
+  };
+
+  function moodTitle(def, kind, as, mood) {
+    const fn = MOOD_TITLES[mood];
+    return fn ? fn(kind, as) : def.title(as);
+  }
+
+  function sweatDrops(b, count = 6) {
+    particleBurst(b.clone().add(V3(0, 1.55, 0.25)), 'drop', count, {
+      color: 0xbfe9ff, speed: 1.2, up: 1.2, size: 0.18, additive: false, opacity: 0.95, life: 0.6,
+    });
+  }
+
+  // Shared "reluctant" body language used by sweat / scared / dumped.
+  const MOOD_ACT = {
+    sweat: (t, g, b, ev) => {
+      const u = g.userData;
+      u.figure.scale.set(1.02, 0.94, 1);
+      u.figure.rotation.z = Math.sin(t * 30) * 0.025;
+      u.figure.rotation.y = Math.sin(t * 5.5) * 0.55; // nervously looking around
+      u.figure.position.y = 0.09;
+      if (u.sunburst) u.sunburst.visible = false;
+      ev('d1', 0.06, () => { sweatDrops(b); sfx.gulp(); });
+      ev('d2', 0.42, () => sweatDrops(b, 4));
+    },
+    scared: (t, g, b, ev) => {
+      const u = g.userData;
+      const q = Math.min(1, t / 0.7);
+      g.scale.setScalar(1 - q * 0.2);
+      u.figure.rotation.z = Math.sin(t * 38) * 0.06;
+      u.figure.rotation.y = -0.25 + Math.sin(t * 4) * 0.08; // shying away
+      u.figure.scale.set(1.04, 0.96 - q * 0.06, 1);
+      if (u.sunburst) u.sunburst.rotation.z = t * 0.3;
+      ev('d1', 0.08, () => { sweatDrops(b, 8); sfx.tremble(); });
+      ev('d2', 0.45, () => sweatDrops(b, 5));
+    },
+    dumped: (t, g, b, ev) => {
+      const u = g.userData;
+      u.figure.scale.set(1.08, 0.82, 1);
+      u.figure.rotation.z = 0.2 + Math.sin(t * 3) * 0.03; // slumped
+      u.figure.rotation.y = Math.sin(t * 2.5) * 0.08;
+      ev('sigh', 0.12, () => particleBurst(b.clone().add(V3(0.2, 1.0, 0.2)), 'mist', 4, {
+        color: 0xb9b4aa, speed: 0.6, up: 0.6, size: 0.4, gravity: 0.2, additive: false, opacity: 0.45, life: 0.7,
+      }));
+    },
+  };
+
+  function moodStart(def, kind, base, as, mood) {
+    if (mood === 'dumped') { sfx.dumped(); return; }
+    if (mood === 'sweat') {
+      if (kind === 'tig') sfx.tig(as); else sfx[kind]?.();
+      ringWave(base, 0x9fc7e8, 2.0, 0.5);
+      return;
+    }
+    if (mood === 'scared') {
+      sfx.sk();
+      ringWave(base, 0x7f8fb8, 2.4, 0.6);
+      pulseFxLight(0x4a5c9a, 36, 1.0, 0.3);
+      return;
+    }
+    def.onStart(base, as);
+    if (mood === 'steal') {
+      shakeCamera(0.24, 0.4);
+      pulseCameraZoom(0.4, 0.7);
+      ringWave(base, 0xffffff, 3.4, 0.6);
+    }
+  }
+
+  function runSpecial(kind, pos, as, mode = 'full', mood = 'proud', hooks = {}) {
     const def = SPECIALS[kind];
     if (!def) return Promise.resolve();
     const base = pos.clone();
     base.y = TABLE_Y + 0.04;
+    const reluctant = !!MOOD_ACT[mood];
 
     if (mode === 'off') {
-      def.onStart(base, as);
+      moodStart(def, kind, base, as, mood);
+      if (mood === 'hunt') hooks.onHunt?.();
       return Promise.resolve();
     }
 
     if (mode === 'fast') {
-      const [t1, t2] = def.title(as);
-      showBanner(t1, t2, def.accentCss, 720);
-      def.onStart(base, as);
-      particleBurst(base.clone().add(V3(0, 0.55, 0)), kind === 'mer' || kind === 'esc' ? 'drop' : 'star', 14, {
-        color: def.color, speed: 2.5, up: 2.1, size: 0.28, additive: kind !== 'mer' && kind !== 'esc',
-      });
+      const [t1, t2] = moodTitle(def, kind, as, mood);
+      showBanner(t1, t2, reluctant ? '#9fb3c8' : def.accentCss, 720);
+      moodStart(def, kind, base, as, mood);
+      if (mood === 'hunt') hooks.onHunt?.();
+      if (reluctant) {
+        sweatDrops(base, mood === 'dumped' ? 3 : 7);
+      } else {
+        particleBurst(base.clone().add(V3(0, 0.55, 0)), kind === 'mer' || kind === 'esc' ? 'drop' : 'star', 14, {
+          color: def.color, speed: 2.5, up: 2.1, size: 0.28, additive: kind !== 'mer' && kind !== 'esc',
+        });
+      }
       return tween(0.32, () => {}, lin);
     }
 
     // Full mode: crisp 2.5D illustrated standee pop-up!
-    const g = getStandee(kind);
+    const wanted = MOOD_ART[`${kind === 'tig' && as === 'esc' ? 'tig-esc' : kind}:${mood}`];
+    const artKey = wanted && hasArt(wanted) ? wanted : null;
+    const g = getStandee(artKey || kind);
     g.userData.reset();
     if (g.parent) g.parent.remove(g);
     g.position.copy(base);
     world.add(g);
 
-    const total = def.enterT + def.dur + def.exitT;
+    const timing = MOOD_TIMING[mood] || {};
+    const enterT = timing.enterT ?? def.enterT;
+    const dur = timing.dur ?? def.dur * (timing.durMul ?? 1);
+    const exitT = timing.exitT ?? def.exitT;
+    const total = enterT + dur + exitT;
     const once = new Set();
     let cur = 0;
     const ev = (key, tt, fn) => {
@@ -736,32 +862,47 @@ export function createVfx(sceneApi, bannerEl) {
       }
     };
 
-    const [t1, t2] = def.title(as);
-    showBanner(t1, t2, def.accentCss, total * 1000);
-    def.onStart(base, as);
+    if (mood === 'dumped') {
+      g.scale.setScalar(artKey ? 0.72 : 0.58);
+      g.userData.frontMat.color.setHex(artKey ? 0xd6d0c4 : 0xa29c90);
+      g.userData.frontMat.emissiveIntensity = artKey ? 0.14 : 0.06;
+      if (g.userData.sunburst) g.userData.sunburst.visible = false;
+    } else if (artKey) {
+      // the expression art already carries the emotion
+    } else if (mood === 'sweat' || mood === 'scared') {
+      g.userData.frontMat.color.setHex(0xdde6f2);
+      g.userData.frontMat.emissiveIntensity = 0.14;
+    }
+    const rootScale = g.scale.x;
+
+    const [t1, t2] = moodTitle(def, kind, as, mood);
+    showBanner(t1, t2, reluctant ? '#9fb3c8' : def.accentCss, total * 1000);
+    moodStart(def, kind, base, as, mood);
 
     return tween(total, (k) => {
       cur = k * total;
-      if (cur < def.enterT) {
-        const kk = cur / def.enterT;
+      if (cur < enterT) {
+        const kk = cur / enterT;
         def.enter(g, base, easeBack(kk), kk);
       } else {
         if (!once.has('land')) {
           once.add('land');
           def.enter(g, base, 1, 1);
-          def.land(g, base);
+          if (!reluctant) def.land(g, base);
+          if (mood === 'hunt') hooks.onHunt?.();
         }
-        if (cur < def.enterT + def.dur) {
-          def.act(cur - def.enterT, g, base, (key, t2, fn) => ev('a_' + key, t2 + def.enterT, fn), as);
+        if (cur < enterT + dur) {
+          const act = MOOD_ACT[mood] || def.act;
+          act(cur - enterT, g, base, (key, t2, fn) => ev('a_' + key, t2 + enterT, fn), as);
         } else {
-          const kk = (cur - def.enterT - def.dur) / def.exitT;
+          const kk = (cur - enterT - dur) / exitT;
           if (!once.has('poof')) {
             once.add('poof');
-            particleBurst(base.clone().add(V3(0, 0.75, 0)), 'mist', 7, {
-              color: 0xeae2d0, speed: 1.4, up: 0.9, size: 0.55, gravity: 0.3, additive: false, opacity: 0.42,
+            particleBurst(base.clone().add(V3(0, 0.75 * rootScale, 0)), 'mist', 7, {
+              color: 0xeae2d0, speed: 1.4, up: 0.9, size: 0.55 * rootScale, gravity: 0.3, additive: false, opacity: 0.42,
             });
           }
-          if (def.exit) {
+          if (def.exit && !reluctant) {
             def.exit(g, base, kk);
           } else {
             const u = g.userData;
@@ -774,7 +915,139 @@ export function createVfx(sceneApi, bannerEl) {
       }
     }, lin).then(() => {
       if (g.parent) g.parent.remove(g);
+      g.userData.reset();
     });
+  }
+
+  // --- Trick-end outcome beats ---
+  // Pirate King shrinks and gets pulled toward the mermaid that caught him.
+  function kingShrink(skPos, merPos, mode = 'full') {
+    const from = skPos.clone(); from.y = TABLE_Y + 0.04;
+    const to = merPos.clone(); to.y = TABLE_Y + 0.04;
+    sfx.shrink();
+    particleBurst(from.clone().add(V3(0, 0.5, 0)), 'drop', 16, { color: 0x8ef2ff, speed: 2.2, up: 2.6, size: 0.26, additive: false, opacity: 0.9 });
+    if (mode !== 'full') return tween(0.35, () => {}, lin);
+    const g = getStandee(hasArt('sk-sad') ? 'sk-sad' : 'sk');
+    g.userData.reset();
+    if (g.parent) g.parent.remove(g);
+    g.position.copy(from);
+    world.add(g);
+    const u = g.userData;
+    if (u.sunburst) u.sunburst.visible = false;
+    u.frontMat.color.setHex(0xd8e2ef);
+    const total = 1.05;
+    return tween(total, (k) => {
+      const t = k * total;
+      if (t < 0.2) {
+        // pops up in shock
+        const e = easeBack(t / 0.2);
+        u.figure.scale.set(1, Math.max(0.05, e), 1);
+        g.scale.setScalar(0.85);
+      } else if (t < 0.55) {
+        // trembles and shrivels
+        const q = (t - 0.2) / 0.35;
+        g.scale.setScalar(0.85 - q * 0.45);
+        u.figure.rotation.z = Math.sin(t * 40) * 0.08;
+        u.figure.scale.set(1 + q * 0.1, 1 - q * 0.15, 1);
+      } else {
+        // sucked toward the mermaid and gone
+        const q = (t - 0.55) / 0.5;
+        const e = q * q;
+        g.position.lerpVectors(from, to, e);
+        g.position.y = from.y + Math.sin(q * Math.PI) * 0.6;
+        g.rotation.y = q * Math.PI * 3;
+        g.scale.setScalar(Math.max(0.01, 0.4 * (1 - e)));
+      }
+    }, lin).then(() => {
+      if (g.parent) g.parent.remove(g);
+      g.userData.reset();
+      particleBurst(to.clone().add(V3(0, 0.6, 0)), 'star', 14, { color: 0x85f2e6, speed: 2.2, up: 2.2, size: 0.3 });
+    });
+  }
+
+  // Short expression pop-up for trick-end reactions (joy, sulking, panic...).
+  const POP_MOTION = {
+    joy: (t, u) => {
+      u.figure.position.y = 0.09 + Math.abs(Math.sin(t * 10)) * 0.14;
+      u.figure.rotation.z = Math.sin(t * 8) * 0.06;
+    },
+    sad: (t, u) => {
+      u.figure.rotation.z = 0.12 + Math.sin(t * 2.5) * 0.03;
+      u.figure.scale.set(1.04, 0.95, 1);
+    },
+    panic: (t, u) => {
+      u.figure.rotation.z = Math.sin(t * 34) * 0.06;
+      u.figure.position.x = Math.sin(t * 17) * 0.05;
+    },
+  };
+  function popStandee(key, pos, { scale = 0.8, motion = 'joy', hold = 0.6, mode = 'full' } = {}) {
+    if (mode !== 'full' || !hasArt(key)) return Promise.resolve();
+    const g = getStandee(key);
+    g.userData.reset();
+    if (g.parent) g.parent.remove(g);
+    const b = pos.clone(); b.y = TABLE_Y + 0.04;
+    g.position.copy(b);
+    g.scale.setScalar(scale);
+    world.add(g);
+    const u = g.userData;
+    const inT = 0.2;
+    const outT = 0.2;
+    const total = inT + hold + outT;
+    const move = POP_MOTION[motion] || POP_MOTION.joy;
+    return tween(total, (k) => {
+      const t = k * total;
+      if (t < inT) {
+        const e = easeBack(t / inT);
+        u.pedestal.scale.setScalar(Math.min(1, t / inT * 1.6));
+        u.figure.rotation.x = -(Math.PI * 0.45) * (1 - Math.min(1, e));
+        u.figure.scale.set(1, Math.max(0.05, e), 1);
+      } else if (t < inT + hold) {
+        move(t - inT, u);
+      } else {
+        const q = (t - inT - hold) / outT;
+        u.figure.rotation.x = -(Math.PI * 0.48) * q * q;
+        u.figure.scale.setScalar(Math.max(0.01, 1 - q * q));
+        u.pedestal.scale.setScalar(Math.max(0.01, 1 - q));
+      }
+    }, lin).then(() => {
+      if (g.parent) g.parent.remove(g);
+      g.userData.reset();
+    });
+  }
+
+  // Gold coins arcing from one spot to another (bonus points changing hands).
+  function coinsTo(from, to, count = 3) {
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.SpriteMaterial({ map: texGlow, color: 0xffd04a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+      const sp = new THREE.Sprite(m);
+      sp.scale.setScalar(0.3);
+      world.add(sp);
+      const a = from.clone().add(V3((Math.random() - 0.5) * 0.4, 0.3, (Math.random() - 0.5) * 0.3));
+      const bpos = to.clone().add(V3(0, 0.25, 0));
+      sfx.coin(i * 0.09);
+      tween(0.55 + i * 0.07, (k) => {
+        sp.position.lerpVectors(a, bpos, k);
+        sp.position.y += Math.sin(k * Math.PI) * 0.9;
+        m.opacity = k < 0.85 ? 1 : (1 - k) / 0.15;
+      }, easeOut).then(() => { world.remove(sp); m.dispose(); });
+    }
+  }
+
+  // Small storm cloud + sweat over a seat that just went over its bid.
+  function bustCloud(pos, big = false) {
+    sfx.bust();
+    const p = pos.clone().add(V3(0, big ? 1.0 : 0.8, 0));
+    particleBurst(p, 'mist', big ? 12 : 7, {
+      color: 0x4c4f5c, speed: 0.5, up: 0.25, size: big ? 0.9 : 0.6, gravity: 0.05, additive: false, opacity: 0.75, life: 1.2,
+    });
+    sweatDrops(pos.clone().add(V3(0, -0.9, 0)), big ? 9 : 5);
+  }
+
+  function targetHit(pos) {
+    sfx.target();
+    ringWave(pos, 0x7cf0a0, 1.6, 0.5);
+    setTimeout(() => ringWave(pos, 0xffffff, 1.1, 0.4), 120);
+    particleBurst(pos.clone().add(V3(0, 0.3, 0)), 'star', 10, { color: 0x9cffb8, speed: 1.6, up: 2.0, size: 0.26 });
   }
 
   function cardImpact(pos, isBonus14 = false, isTrump = false) {
@@ -813,5 +1086,10 @@ export function createVfx(sceneApi, bannerEl) {
     trickWinBurst,
     medallionCheer,
     showBanner,
+    kingShrink,
+    popStandee,
+    coinsTo,
+    bustCloud,
+    targetHit,
   };
 }

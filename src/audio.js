@@ -272,4 +272,26 @@ export const sfx = {
   },
   roundHit: () => [523, 659, 784, 1047].forEach((f, i) => oscTone(f, 0.24, 'triangle', 0.11, i * 0.085)),
   roundMiss: () => [370, 330, 277].forEach((f, i) => oscTone(f, 0.26, 'sawtooth', 0.055, i * 0.11)),
+  // Mood accents for situational special-card animations
+  gulp: (delay = 0) => {
+    oscTone(330, 0.09, 'sine', 0.09, delay, 520);
+    oscTone(260, 0.12, 'sine', 0.07, delay + 0.12, 180);
+  },
+  dumped: () => {
+    playClip('tap', 0, 0.6);
+    [294, 277, 262, 233].forEach((f, i) => oscTone(f, i === 3 ? 0.34 : 0.15, 'triangle', 0.06, i * 0.13, i === 3 ? 210 : null));
+  },
+  tremble: () => {
+    for (let i = 0; i < 6; i++) oscTone(i % 2 ? 196 : 185, 0.07, 'square', 0.03, i * 0.075);
+  },
+  shrink: (delay = 0) => {
+    oscTone(880, 0.55, 'triangle', 0.08, delay, 110);
+    noiseBurst(0.3, 900, 1.1, 0.08, delay + 0.1, 'bandpass');
+  },
+  bow: (delay = 0) => oscTone(392, 0.16, 'triangle', 0.06, delay, 262),
+  target: () => [784, 988, 1175].forEach((f, i) => oscTone(f, 0.16, 'sine', 0.08, i * 0.06)),
+  bust: () => {
+    oscTone(220, 0.4, 'sawtooth', 0.06, 0, 98);
+    noiseBurst(0.35, 400, 0.8, 0.12, 0.05);
+  },
 };
