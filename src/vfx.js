@@ -15,7 +15,7 @@ const STANDEE_URLS = {
   pir: './assets/standee-pir.png',
   sk:  './assets/standee-sk.png',
   mer: './assets/standee-mer.png',
-  tig: './assets/standee-tig.png',
+  tig: './assets/standee-parrot.png',
   esc: './assets/standee-esc.png',
 };
 
@@ -27,7 +27,14 @@ const MOOD_ART_KEYS = [
   'tig-sad', 'tig-sweat', 'tig-panic',
   'esc-panic', 'esc-joy',
 ];
-for (const key of MOOD_ART_KEYS) STANDEE_URLS[key] = `./assets/moods/standee-${key}.png`;
+const MOOD_FILE_ALIAS = {
+  'tig-sad': 'parrot-sad',
+  'tig-sweat': 'parrot-sweat',
+  'tig-panic': 'parrot-panic',
+};
+for (const key of MOOD_ART_KEYS) {
+  STANDEE_URLS[key] = `./assets/moods/standee-${MOOD_FILE_ALIAS[key] || key}.png`;
+}
 
 // Which expression a card wears for an entry mood (missing = the card's own art).
 const MOOD_ART = {
@@ -758,7 +765,7 @@ export function createVfx(sceneApi, bannerEl) {
   };
 
   // --- Situational moods (see moods.js & subtitles.js) ---
-  const NAME = { pir: '해적', sk: '해적왕', mer: '머메이드', tig: '호랑이', esc: '백기' };
+  const NAME = { pir: '해적', sk: '해적왕', mer: '머메이드', tig: '앵무새', esc: '백기' };
   const MOOD_TIMING = {
     sweat: { durMul: 1.0 },
     scared: { durMul: 1.0 },

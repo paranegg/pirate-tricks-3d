@@ -677,7 +677,7 @@ function cardShortLabel(play) {
   const c = play.card;
   if (c.t === 's') return `${SUIT_IC[c.suit]} ${c.n}`;
   const meta = SPECIAL_META[c.t];
-  if (c.t === 'tig') return `🐯 ${play.tig === 'pir' ? '해적' : '백기'}`;
+  if (c.t === 'tig') return `🦜 ${play.tig === 'pir' ? '해적' : '백기'}`;
   return `${meta.icon} ${meta.name}`;
 }
 

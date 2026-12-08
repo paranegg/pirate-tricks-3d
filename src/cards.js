@@ -11,8 +11,8 @@ const SPECIAL_ART_URLS = {
   pir: './assets/standee-pir.png',
   sk:  './assets/standee-sk.png',
   mer: './assets/standee-mer.png',
-  tig: './assets/standee-tig.png',
-  'tig-esc': './assets/moods/standee-tig-panic.png',
+  tig: './assets/standee-parrot.png',
+  'tig-esc': './assets/moods/standee-parrot-panic.png',
   esc: './assets/standee-esc.png',
 };
 

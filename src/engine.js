@@ -7,7 +7,7 @@ export const SUIT_NAME = { p: '나침반', c: '깃발', m: '닻', b: '초승달'
 export const SPECIAL_META = {
   esc: { icon: '🚣', name: '백기' },
   pir: { icon: '⚔', name: '해적' },
-  tig: { icon: '🐯', name: '호랑이' },
+  tig: { icon: '🦜', name: '앵무새' },
   sk:  { icon: '👑', name: '해적왕' },
   mer: { icon: '🧜‍♀️', name: '머메이드' },
 };

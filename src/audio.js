@@ -451,16 +451,19 @@ export const sfx = {
 
   tig: (as) => {
     if (as === 'pir') {
-      playClip('pir', 0, 0.82, true);
-      // Deep feline roar (bandpass formant sawtooth growl)
-      tone(175, 0.36, { type: 'sawtooth', vol: 0.14, delay: 0.02, freqEnd: 92, filterFreq: 720, filterEnd: 260, q: 3.2, vibratoHz: 26, vibratoDepth: 14 });
-      noiseBurst(0.28, { filterFreq: 680, filterEnd: 240, q: 2.0, vol: 0.2, delay: 0.04, type: 'bandpass' });
-      sfx.slash(0.18);
+      playClip('pir', 0, 0.8, true);
+      // Cheeky pirate parrot squawk + wing flap + cutlass ring!
+      tone(980, 0.14, { type: 'sawtooth', vol: 0.09, delay: 0.02, freqEnd: 1420, filterFreq: 2400, q: 3.5, vibratoHz: 32, vibratoDepth: 45 });
+      tone(1320, 0.16, { type: 'sawtooth', vol: 0.08, delay: 0.14, freqEnd: 780, filterFreq: 2100, q: 3.0 });
+      noiseBurst(0.14, { filterFreq: 950, filterEnd: 480, q: 1.1, vol: 0.16, delay: 0.04, type: 'bandpass' });
+      sfx.slash(0.2);
     } else {
-      // Brief fierce growl that comically squeaks into a surrender slide!
-      tone(190, 0.18, { type: 'sawtooth', vol: 0.1, freqEnd: 135, filterFreq: 650, q: 2.5 });
-      tone(560, 0.24, { type: 'triangle', vol: 0.085, delay: 0.24, freqEnd: 310, attack: 0.01 });
-      tone(310, 0.26, { type: 'triangle', vol: 0.075, delay: 0.44, freqEnd: 215, attack: 0.01 });
+      // Quick startled parrot squawk -> rapid feather flutter + comedic surrender slide!
+      tone(1050, 0.11, { type: 'sawtooth', vol: 0.08, freqEnd: 1380, filterFreq: 2200, q: 3.0 });
+      noiseBurst(0.12, { filterFreq: 1400, filterEnd: 650, q: 1.2, vol: 0.15, delay: 0.1, type: 'bandpass' });
+      noiseBurst(0.12, { filterFreq: 1300, filterEnd: 600, q: 1.2, vol: 0.13, delay: 0.21, type: 'bandpass' });
+      tone(620, 0.22, { type: 'triangle', vol: 0.08, delay: 0.24, freqEnd: 320, attack: 0.01 });
+      tone(320, 0.26, { type: 'triangle', vol: 0.075, delay: 0.44, freqEnd: 210, attack: 0.01 });
     }
   },
 
