@@ -1,0 +1,22 @@
+{
+  "name": "해적 트릭 3D",
+  "short_name": "해적 트릭 3D",
+  "description": "친구들과 함께하는 3D 해적 카드 대결",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#071424",
+  "theme_color": "#071424",
+  "icons": [
+    {
+      "src": "./icons/pirate-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./icons/pirate-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
