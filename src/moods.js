@@ -9,7 +9,7 @@
      sweat   – bid already met, but this card takes the lead anyway
      scared  – Pirate King played into a mermaid already on the table
      dumped  – can't win from the moment it is played (thrown away late)
-     calm    – an escape (or tigress as escape) that simply bows out
+     calm    – an escape (or dual-mode card played as escape) that simply bows out
 
    Trick-end events (after the winner is known):
      mermaidCatchesKing, kingCatchesPirates, overtaken,

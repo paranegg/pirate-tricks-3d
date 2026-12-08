@@ -160,7 +160,7 @@ const sharedPedSlotGeo = new THREE.BoxGeometry(0.88, 0.07, 0.14);
 const pedWoodMat = new THREE.MeshStandardMaterial({ color: 0x3a2010, roughness: 0.45, metalness: 0.12 });
 const pedBrassMat = new THREE.MeshStandardMaterial({ color: 0xe6bc5c, roughness: 0.28, metalness: 0.78 });
 
-// Small 3D white surrender flag prop for Tigress Escape mode
+// Small 3D white surrender flag prop for dual-mode Escape posture
 function makeMiniFlag() {
   const f = new THREE.Group();
   const pole = new THREE.Mesh(

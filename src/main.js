@@ -17,7 +17,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const params = new URLSearchParams(location.search);
 const SPEED = params.get('fast') ? 0.2 : 1;
 const AUTO = !!params.get('auto');
-const LS_NAME = 'sk_name';
+const LS_NAME = 'pirate3d_name';
 const LS_FX = 'pirate3d_fx_mode';
 
 const FX_MODES = ['full', 'fast', 'off'];
@@ -1075,7 +1075,7 @@ function startCardDrag(e, el, cardId) {
   document.addEventListener('pointercancel', onCancel);
 }
 
-// Confirm button & Tigress choice
+// Confirm button & dual-mode card choice
 $('#play-confirm').onclick = () => {
   if (selectedCardId) tryPlayCard(selectedCardId);
 };
@@ -1089,7 +1089,7 @@ $('#tig-panel').addEventListener('click', (e) => {
   else if (view) syncActionPanels(view);
 });
 
-// Keyboard Escape cancels selection / Tigress choice / info modals
+// Keyboard Escape cancels selection / dual-mode choice / info modals
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (tigPendingId) {

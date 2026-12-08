@@ -155,7 +155,7 @@ function drawSpecialChibiArt(g, kind, tig, x, y, w, h) {
   g.fillStyle = grad;
   g.fillRect(x, y, w, h);
 
-  // Tigress dual-nature diagonal accent when unchosen
+  // Dual-mode card diagonal accent when unchosen
   if (kind === 'tig' && !tig) {
     g.save();
     g.beginPath();
@@ -388,7 +388,7 @@ function renderCardFace(c, tig) {
     g.font = '900 30px "Malgun Gothic","Apple SD Gothic Neo",sans-serif';
     g.fillText(meta.name, W / 2, ry + rh / 2 + 1);
 
-    // Tigress chosen mode pill
+    // Dual-mode chosen role pill
     if (tig) {
       const isPir = tig === 'pir';
       g.fillStyle = isPir ? '#a82328' : '#2c5973';

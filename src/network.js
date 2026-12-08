@@ -68,7 +68,7 @@ async function peerOptions() {
 }
 
 function peerRoomId(code) {
-  return (code.length === 4 ? 'skullking3d-' : 'pirate-tricks-3d-') + code;
+  return 'pirate-tricks-3d-' + code;
 }
 
 function p2pFailText() {
