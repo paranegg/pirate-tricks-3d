@@ -657,3 +657,10 @@ table.score-tbl tr.me td { background: rgba(243, 204, 115, 0.13); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Compact seat tags: many players on a narrow screen */
+#seat-labels.compact .seat-card { padding: 3px 8px; gap: 0; }
+#seat-labels.compact .seat-name { font-size: 11.5px; gap: 3px; }
+#seat-labels.compact .seat-meta { font-size: 10.5px; }
+#seat-labels.compact .seat-card-chip { font-size: 10.5px; padding: 0 5px; }
+#seat-labels.compact .seat-badge { font-size: 9.5px; padding: 0 4px; }

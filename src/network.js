@@ -128,6 +128,10 @@ export function createSession(callbacks) {
   let botTimer = null;
   let trickTimer = null;
   let flowToken = 0;
+  // Trick-end animation acks from clients: the host waits for every connected
+  // player's screen to finish its trick-end show before clearing the table.
+  let ackKey = '';
+  let acks = new Set();
 
   function speed() {
     return getSpeed ? getSpeed() : 1;
@@ -278,6 +282,10 @@ export function createSession(callbacks) {
     }
     const seat = lobby.findIndex((p) => p.conn === conn);
     if (seat < 0 || !G) return;
+    if (m.type === 'animDone') {
+      if (m.key === ackKey) acks.add(seat);
+      return;
+    }
     if (m.type === 'bid') {
       if (SK.submitBid(G, seat, m.v) === 'ok') afterHostChange();
     } else if (m.type === 'play') {
@@ -346,11 +354,22 @@ export function createSession(callbacks) {
     if (!G) return;
 
     if (G.phase === 'trickEnd') {
+      const key = trickKey(G);
+      if (ackKey !== key) { ackKey = key; acks = new Set(); }
       (async () => {
-        if (mode === 'solo' && waitBeforeFinishTrick) {
-          await waitBeforeFinishTrick();
-        } else {
-          await new Promise((r) => { trickTimer = setTimeout(r, 2700 * speed()); });
+        const started = Date.now();
+        let localDone = !waitBeforeFinishTrick;
+        if (waitBeforeFinishTrick) waitBeforeFinishTrick().then(() => { localDone = true; });
+        // Solo: only our own screen. Host: our screen + every connected player,
+        // capped so a backgrounded or slow phone can't stall the table.
+        const cap = (mode === 'solo' ? 9000 : 8000) * speed();
+        const minWait = mode === 'solo' ? 0 : 1200 * speed();
+        for (;;) {
+          if (token !== flowToken || !G || G.phase !== 'trickEnd') return;
+          const waited = Date.now() - started;
+          const peersDone = mode !== 'host' || lobby.every((p, i) => !i || !p.conn || !p.conn.open || acks.has(i));
+          if ((localDone && peersDone && waited >= minWait) || waited >= cap) break;
+          await new Promise((r) => { trickTimer = setTimeout(r, 100); });
         }
         if (token !== flowToken || !G || G.phase !== 'trickEnd') return;
         SK.finishTrick(G);
@@ -386,6 +405,15 @@ export function createSession(callbacks) {
         afterHostChange();
       })();
     }
+  }
+
+  function trickKey(game) {
+    return `${game.round}:${game.trick.map((p) => p.card.id).join(',')}`;
+  }
+
+  // Called by the UI once its trick-end show is over (clients tell the host).
+  function trickAnimDone(key) {
+    if (mode === 'client' && hostConn && hostConn.open) hostConn.send({ type: 'animDone', key });
   }
 
   // ---------- Online Client ----------
@@ -558,6 +586,7 @@ export function createSession(callbacks) {
     hostStartGame,
     nextRound,
     restartMatch,
+    trickAnimDone,
     getMode: () => mode,
     getGame: () => G,
   };
