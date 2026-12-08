@@ -7,6 +7,22 @@ import { SUIT_IC, SPECIAL_META } from './engine.js';
 
 const SHEET1_URL = './assets/cards-sheet-1.jpg';
 const SHEET2_URL = './assets/cards-sheet-2.jpg';
+const SPECIAL_ART_URLS = {
+  pir: './assets/standee-pir.png',
+  sk:  './assets/standee-sk.png',
+  mer: './assets/standee-mer.png',
+  tig: './assets/standee-tig.png',
+  'tig-esc': './assets/moods/standee-tig-panic.png',
+  esc: './assets/standee-esc.png',
+};
+
+const SPECIAL_BG = {
+  pir: { top: '#6e1e18', mid: '#b83c24', bot: '#3a0e0c', ray: 'rgba(255, 214, 128, 0.16)', glow: 'rgba(255, 186, 92, 0.34)' },
+  sk:  { top: '#141e4f', mid: '#2c3d8f', bot: '#0b0e26', ray: 'rgba(255, 224, 125, 0.22)', glow: 'rgba(255, 210, 96, 0.38)' },
+  mer: { top: '#125e78', mid: '#2aa4b8', bot: '#092d42', ray: 'rgba(166, 250, 255, 0.18)', glow: 'rgba(135, 245, 240, 0.34)' },
+  tig: { top: '#8c3d10', mid: '#d6741e', bot: '#3d1908', ray: 'rgba(255, 224, 140, 0.18)', glow: 'rgba(255, 194, 96, 0.36)' },
+  esc: { top: '#185e58', mid: '#329688', bot: '#0d3236', ray: 'rgba(182, 255, 232, 0.16)', glow: 'rgba(148, 242, 214, 0.32)' },
+};
 
 const ACCENT = {
   p:   { main: '#168a8a', border: '#46d8d4', badge: '#0e5252' },
@@ -35,6 +51,7 @@ const ART_MAP = {
 };
 
 let sheets = [null, null];
+const specialImgs = {};
 let loadedPromise = null;
 let maxAnisotropy = 16;
 
@@ -64,12 +81,17 @@ function loadImage(url) {
 
 export function loadCardAssets() {
   if (!loadedPromise) {
-    loadedPromise = Promise.all([loadImage(SHEET1_URL), loadImage(SHEET2_URL)]).then((imgs) => {
-      sheets = imgs;
+    const spKeys = Object.keys(SPECIAL_ART_URLS);
+    loadedPromise = Promise.all([
+      loadImage(SHEET1_URL),
+      loadImage(SHEET2_URL),
+      ...spKeys.map((k) => loadImage(SPECIAL_ART_URLS[k]).then((img) => { specialImgs[k] = img; })),
+    ]).then(([s1, s2]) => {
+      sheets = [s1, s2];
       cardCanvasCache.clear();
       cardUrlCache.clear();
       refreshCachedTextures();
-      return imgs;
+      return sheets;
     });
   }
   return loadedPromise;
@@ -116,6 +138,92 @@ function drawArtCell(g, key, x, y, w, h) {
   return true;
 }
 
+function drawSpecialChibiArt(g, kind, tig, x, y, w, h) {
+  const artKey = kind === 'tig' && tig === 'esc' ? 'tig-esc' : kind;
+  const img = specialImgs[artKey] || specialImgs[kind];
+  if (!img || !img.naturalWidth) return false;
+
+  const bg = SPECIAL_BG[kind] || SPECIAL_BG.pir;
+  const cx = x + w / 2;
+  const cy = y + h * 0.48;
+
+  // 1. Rich themed card backdrop
+  const grad = g.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, bg.top);
+  grad.addColorStop(0.55, bg.mid);
+  grad.addColorStop(1, bg.bot);
+  g.fillStyle = grad;
+  g.fillRect(x, y, w, h);
+
+  // Tigress dual-nature diagonal accent when unchosen
+  if (kind === 'tig' && !tig) {
+    g.save();
+    g.beginPath();
+    g.moveTo(x + w, y);
+    g.lineTo(x + w, y + h);
+    g.lineTo(x, y + h);
+    g.closePath();
+    const g2 = g.createLinearGradient(x, y + h, x + w, y);
+    g2.addColorStop(0, 'rgba(38, 138, 128, 0.52)');
+    g2.addColorStop(1, 'rgba(38, 138, 128, 0.08)');
+    g.fillStyle = g2;
+    g.fillRect(x, y, w, h);
+    g.restore();
+  }
+
+  // 2. Nautical sunburst rays behind character
+  g.save();
+  g.translate(cx, cy);
+  g.fillStyle = bg.ray;
+  const rays = 12;
+  for (let i = 0; i < rays; i++) {
+    g.rotate((Math.PI * 2) / rays);
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(-24, -h * 0.85);
+    g.lineTo(24, -h * 0.85);
+    g.closePath();
+    g.fill();
+  }
+  g.restore();
+
+  // 3. Soft center spotlight halo + compass ring so the chibi character pops off the card
+  const halo = g.createRadialGradient(cx, cy, 18, cx, cy, w * 0.62);
+  halo.addColorStop(0, bg.glow);
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = halo;
+  g.fillRect(x, y, w, h);
+
+  g.save();
+  g.strokeStyle = 'rgba(255, 244, 210, 0.18)';
+  g.lineWidth = 2.5;
+  g.beginPath();
+  g.arc(cx, cy, w * 0.39, 0, Math.PI * 2);
+  g.stroke();
+  g.restore();
+
+  // 4. Crisp full-resolution chibi character centered cleanly above the title ribbon
+  const padTop = 34;
+  const padBot = 66;
+  const availW = w - 16;
+  const availH = h - padTop - padBot;
+  const scale = Math.min(availW / img.naturalWidth, availH / img.naturalHeight);
+  const dw = img.naturalWidth * scale;
+  const dh = img.naturalHeight * scale;
+  const dx = x + (w - dw) / 2;
+  const dy = y + padTop + (availH - dh) * 0.58;
+
+  g.save();
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.shadowColor = 'rgba(10, 8, 6, 0.55)';
+  g.shadowBlur = 16;
+  g.shadowOffsetY = 8;
+  g.drawImage(img, dx, dy, dw, dh);
+  g.restore();
+  return true;
+}
+
 function renderCardFace(c, tig) {
   // High-DPI 512x716 card canvas so 3D perspective mipmaps stay razor-sharp
   const BASE_W = 360;
@@ -155,7 +263,13 @@ function renderCardFace(c, tig) {
   g.fillStyle = pal.main;
   g.fillRect(ix, iy, iw, ih);
 
-  drawArtCell(g, kind, ix, iy, iw, ih);
+  if (isSpecial) {
+    if (!drawSpecialChibiArt(g, kind, tig, ix, iy, iw, ih)) {
+      drawArtCell(g, kind, ix, iy, iw, ih);
+    }
+  } else {
+    drawArtCell(g, kind, ix, iy, iw, ih);
+  }
 
   // Subtle top/bottom vignette for badge legibility
   const topGrad = g.createLinearGradient(0, iy, 0, iy + 120);
