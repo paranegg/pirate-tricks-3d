@@ -286,48 +286,94 @@ button { cursor: pointer; }
 }
 #play-confirm.on { display: inline-flex; }
 
+/* ---- Cinematic Darken / Flash Overlay (King & Mermaid Clashes) ---- */
+#fx-cinematic {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+#fx-cinematic.dark-sea {
+  opacity: 1;
+  background: radial-gradient(circle at 50% 48%, rgba(16, 82, 92, 0.14) 18%, rgba(3, 14, 28, 0.84) 84%);
+}
+#fx-cinematic.dark-king {
+  opacity: 1;
+  background: radial-gradient(circle at 50% 48%, rgba(110, 56, 12, 0.14) 18%, rgba(14, 6, 4, 0.86) 84%);
+}
+#fx-cinematic.flash-sea {
+  opacity: 1;
+  transition: none;
+  background: radial-gradient(circle at 50% 48%, rgba(220, 255, 255, 0.92) 0%, rgba(92, 232, 224, 0.55) 48%, rgba(8, 30, 48, 0.35) 100%);
+  animation: cineFlash 0.52s ease-out forwards;
+}
+#fx-cinematic.flash-gold {
+  opacity: 1;
+  transition: none;
+  background: radial-gradient(circle at 50% 48%, rgba(255, 252, 224, 0.94) 0%, rgba(255, 206, 84, 0.58) 48%, rgba(32, 14, 4, 0.35) 100%);
+  animation: cineFlash 0.56s ease-out forwards;
+}
+@keyframes cineFlash {
+  0%   { opacity: 0.96; }
+  25%  { opacity: 0.72; }
+  100% { opacity: 0; }
+}
+
 /* ---- Compact Special Card Banner ---- */
 #fx-banner {
   position: fixed;
   left: 50%;
-  top: max(112px, 14vh);
+  top: max(108px, 13.5vh);
   transform: translateX(-50%);
   z-index: 14;
   text-align: center;
   pointer-events: none;
   opacity: 0;
+  max-width: min(92vw, 560px);
   --b-accent: #f5cf6e;
+  --b-dur: 2200ms;
 }
 #fx-banner.on {
-  animation: fxPop 1.15s cubic-bezier(0.2, 0.85, 0.25, 1) forwards;
+  animation: fxPop var(--b-dur, 2200ms) cubic-bezier(0.2, 0.85, 0.25, 1) forwards;
 }
 #fx-banner .b-title {
   display: inline-block;
-  padding: 6px 20px;
+  padding: 7px 22px;
   border-radius: 999px;
-  background: rgba(14, 11, 8, 0.82);
+  background: rgba(12, 10, 8, 0.88);
   border: 1.5px solid var(--b-accent);
   color: var(--b-accent);
-  font-size: clamp(20px, 4.5vw, 34px);
+  font-size: clamp(20px, 4.4vw, 33px);
   font-weight: 900;
-  letter-spacing: 0.5px;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
-  box-shadow: 0 0 24px rgba(0, 0, 0, 0.55);
+  letter-spacing: 0.4px;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 4px 26px rgba(0, 0, 0, 0.65);
+}
+#fx-banner.clash .b-title {
+  padding: 9px 26px;
+  border-width: 2px;
+  font-size: clamp(22px, 5vw, 38px);
+  box-shadow: 0 0 32px color-mix(in srgb, var(--b-accent) 55%, transparent), 0 6px 28px rgba(0, 0, 0, 0.78);
 }
 #fx-banner .b-sub {
   display: block;
-  margin-top: 4px;
-  font-size: clamp(12px, 2.6vw, 15px);
+  margin-top: 6px;
+  padding: 3px 14px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.72);
+  font-size: clamp(13px, 2.8vw, 16px);
   font-weight: 700;
-  color: #fff6e0;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+  color: #fff8e6;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
 }
 @keyframes fxPop {
   0%   { opacity: 0; transform: translate(-50%, -10px) scale(0.76); }
-  16%  { opacity: 1; transform: translate(-50%, 0) scale(1.04); }
-  28%  { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  80%  { opacity: 1; transform: translate(-50%, 0) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, -8px) scale(1.03); }
+  10%  { opacity: 1; transform: translate(-50%, 0) scale(1.04); }
+  18%  { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  88%  { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -8px) scale(1.02); }
 }
 
 /* ---- Crisp 2D Fanned Hand & Drag-to-Play ---- */
@@ -386,11 +432,12 @@ button { cursor: pointer; }
   cursor: default;
   filter: brightness(0.46) saturate(0.65) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.45));
 }
+.hand-dock.no-trans .hcard { transition: none !important; }
 .hcard.dragging-src { opacity: 0.18; }
-.hcard.deal { animation: handDeal 0.42s cubic-bezier(0.2, 0.85, 0.3, 1) both; }
-@keyframes handDeal {
-  from { opacity: 0; margin-bottom: -110px; }
-  to   { opacity: 1; margin-bottom: 0; }
+.hcard.deal img { animation: handDealRise 0.36s cubic-bezier(0.2, 0.85, 0.3, 1) both; }
+@keyframes handDealRise {
+  from { opacity: 0; transform: translateY(68px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 .drag-ghost {

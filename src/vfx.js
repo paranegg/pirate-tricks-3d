@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { canvasTex, easeBack, easeOut, lin } from './scene.js';
 import { sfx } from './audio.js';
+import { pickSubtitle } from './subtitles.js';
 
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -19,17 +20,14 @@ const STANDEE_URLS = {
 };
 
 // Expression art for situational moods: key = '<kind>-<expression>',
-// file = assets/moods/standee-<key>.<ext>. Swap a file to change a face.
-const MOOD_ART_PNG = [
+// file = assets/moods/standee-<key>.png. Swap or add a file to update an expression.
+const MOOD_ART_KEYS = [
   'pir-smug', 'pir-scared', 'pir-crouch', 'pir-cheer', 'pir-sad',
-  'sk-scared', 'sk-sad', 'esc-panic',
+  'sk-scared', 'sk-sad',
+  'tig-sad', 'tig-sweat', 'tig-panic',
+  'esc-panic', 'esc-joy',
 ];
-const MOOD_ART_WEBP = [
-  'mer-hunt', 'mer-sad', 'mer-joy', 'tig-sad',
-];
-const MOOD_ART_KEYS = [...MOOD_ART_PNG, ...MOOD_ART_WEBP];
-for (const key of MOOD_ART_PNG) STANDEE_URLS[key] = `./assets/moods/standee-${key}.png`;
-for (const key of MOOD_ART_WEBP) STANDEE_URLS[key] = `./assets/moods/standee-${key}.webp`;
+for (const key of MOOD_ART_KEYS) STANDEE_URLS[key] = `./assets/moods/standee-${key}.png`;
 
 // Which expression a card wears for an entry mood (missing = the card's own art).
 const MOOD_ART = {
@@ -325,20 +323,41 @@ export function createVfx(sceneApi, bannerEl) {
     });
   }
 
-  // Safe DOM banner (uses textContent, never innerHTML)
+  // Safe DOM banner (uses textContent, never innerHTML) + dynamic CSS duration so subtitles stay legible!
+  const cineEl = document.getElementById('fx-cinematic');
+  let cineTimer = null;
+  function setCinematic(cls, autoClearMs = 0) {
+    if (!cineEl) return;
+    clearTimeout(cineTimer);
+    cineEl.className = '';
+    if (cls) {
+      void cineEl.offsetWidth;
+      cineEl.classList.add(cls);
+      if (autoClearMs > 0) {
+        cineTimer = setTimeout(() => { cineEl.className = ''; }, autoClearMs);
+      }
+    }
+  }
+
   let bannerTimer = null;
-  function showBanner(title, sub, accentColor, ms = 1150) {
+  function showBanner(title, sub, accentColor, ms = 2250, clash = false) {
     if (!bannerEl) return;
     const tEl = bannerEl.querySelector('.b-title');
     const sEl = bannerEl.querySelector('.b-sub');
     if (tEl) tEl.textContent = title;
     if (sEl) sEl.textContent = sub || '';
+    const durMs = Math.max(950, Math.round(ms));
     bannerEl.style.setProperty('--b-accent', accentColor || '#f5cf6e');
+    bannerEl.style.setProperty('--b-dur', `${durMs}ms`);
+    bannerEl.classList.toggle('clash', !!clash);
     bannerEl.classList.remove('on');
     void bannerEl.offsetWidth;
     bannerEl.classList.add('on');
     clearTimeout(bannerTimer);
-    bannerTimer = setTimeout(() => bannerEl.classList.remove('on'), ms);
+    bannerTimer = setTimeout(() => {
+      bannerEl.classList.remove('on');
+      bannerEl.classList.remove('clash');
+    }, durMs + 60);
   }
 
   // --- 2.5D Illustrated Pop-Up Standee Loader & Pool ---
@@ -531,12 +550,12 @@ export function createVfx(sceneApi, bannerEl) {
     return root;
   }
 
-  // --- Snappy 2.5D Choreography (1.15–1.45s total in full mode) ---
+  // --- Crisp 2.5D Choreography (~2.1–2.45s in full mode so subtitles are clearly readable) ---
   const SPECIALS = {
     pir: {
-      enterT: 0.26, dur: 0.72, exitT: 0.24,
+      enterT: 0.28, dur: 1.62, exitT: 0.28,
       color: 0xff943d, accentCss: '#ffad5c',
-      title: () => ['⚔ 해적 출격!', '선장의 칼날이 번뜩인다'],
+      title: (_as, seed) => pickSubtitle('pir', seed),
       onStart: (b) => {
         sfx.pir();
         ringWave(b, 0xff943d, 2.6, 0.52);
@@ -573,9 +592,9 @@ export function createVfx(sceneApi, bannerEl) {
     },
 
     sk: {
-      enterT: 0.32, dur: 0.86, exitT: 0.26,
+      enterT: 0.34, dur: 1.78, exitT: 0.3,
       color: 0xffcf54, accentCss: '#ffe07d',
-      title: () => ['👑 해적왕 강림!', '바다의 패자가 나선다'],
+      title: (_as, seed) => pickSubtitle('sk', seed),
       onStart: (b) => {
         sfx.sk();
         lightPillar(b, 0x4b74ff, 0.98);
@@ -615,9 +634,9 @@ export function createVfx(sceneApi, bannerEl) {
     },
 
     mer: {
-      enterT: 0.3, dur: 0.78, exitT: 0.26,
+      enterT: 0.32, dur: 1.68, exitT: 0.28,
       color: 0x4ae0d0, accentCss: '#85f2e6',
-      title: () => ['🧜‍♀️ 머메이드 등장!', '물보라와 함께 판을 흔든다'],
+      title: (_as, seed) => pickSubtitle('mer', seed),
       onStart: (b) => {
         sfx.mer();
         ringWave(b, 0x4ae0d0, 3.0, 0.64);
@@ -650,9 +669,9 @@ export function createVfx(sceneApi, bannerEl) {
     },
 
     tig: {
-      enterT: 0.26, dur: 0.82, exitT: 0.24,
+      enterT: 0.28, dur: 1.72, exitT: 0.28,
       color: 0xff922b, accentCss: '#ffb866',
-      title: (as) => as === 'pir' ? ['🐯 해적 호랑이!', '맹렬하게 돌격한다!'] : ['🐯 호랑이 (백기)!', '기세등등하다가... 슬쩍 항복!'],
+      title: (as, seed) => pickSubtitle(as === 'pir' ? 'tig-pir' : 'tig-esc', seed),
       onStart: (b, as) => {
         sfx.tig(as);
         ringWave(b, as === 'pir' ? 0xff8c2b : 0x8cc2e0, 2.8, 0.56);
@@ -705,9 +724,9 @@ export function createVfx(sceneApi, bannerEl) {
     },
 
     esc: {
-      enterT: 0.26, dur: 0.64, exitT: 0.24,
+      enterT: 0.28, dur: 1.48, exitT: 0.28,
       color: 0x6be0b8, accentCss: '#8bf0cd',
-      title: () => ['🚣 백기 탈출!', '노를 저어 유유히 빠져나간다'],
+      title: (_as, seed) => pickSubtitle('esc', seed),
       onStart: (b) => {
         sfx.esc();
         ringWave(b, 0x70e3bd, 2.2, 0.5);
@@ -738,25 +757,22 @@ export function createVfx(sceneApi, bannerEl) {
     },
   };
 
-  // --- Situational moods (see moods.js) ---
-  // Titles per mood; '*' is the fallback for any card kind.
+  // --- Situational moods (see moods.js & subtitles.js) ---
   const NAME = { pir: '해적', sk: '해적왕', mer: '머메이드', tig: '호랑이', esc: '백기' };
-  const MOOD_TITLES = {
-    steal: (kind) => [`💥 막판 강탈! ${NAME[kind]}`, '마지막 순서에 판을 뒤집는다'],
-    hunt: () => ['🧜‍♀️ 머메이드의 사냥!', '해적왕이 움찔한다'],
-    sweat: (kind) => [`💦 ${NAME[kind]}... 이기면 안 되는데`, '예측을 이미 채웠는데 앞서 버렸다'],
-    scared: () => ['😱 해적왕... 앗, 인어가!', '이미 머메이드가 기다리고 있다'],
-    dumped: (kind) => [`😔 쭈그리 ${NAME[kind]}`, '이미 기운 판에 슬쩍 버린다'],
-  };
   const MOOD_TIMING = {
     sweat: { durMul: 1.0 },
     scared: { durMul: 1.0 },
-    dumped: { enterT: 0.22, dur: 0.5, exitT: 0.2 },
+    dumped: { enterT: 0.24, dur: 1.18, exitT: 0.24 },
   };
 
-  function moodTitle(def, kind, as, mood) {
-    const fn = MOOD_TITLES[mood];
-    return fn ? fn(kind, as) : def.title(as);
+  function moodTitle(def, kind, as, mood, seed) {
+    if (mood === 'steal' || mood === 'sweat' || mood === 'dumped') {
+      return pickSubtitle(mood, seed, NAME[kind]);
+    }
+    if (mood === 'hunt' || mood === 'scared') {
+      return pickSubtitle(mood, seed);
+    }
+    return def.title(as, seed);
   }
 
   function sweatDrops(b, count = 6) {
@@ -834,8 +850,8 @@ export function createVfx(sceneApi, bannerEl) {
     }
 
     if (mode === 'fast') {
-      const [t1, t2] = moodTitle(def, kind, as, mood);
-      showBanner(t1, t2, reluctant ? '#9fb3c8' : def.accentCss, 720);
+      const [t1, t2] = moodTitle(def, kind, as, mood, hooks.seed);
+      showBanner(t1, t2, reluctant ? '#9fb3c8' : def.accentCss, 1450);
       moodStart(def, kind, base, as, mood);
       if (mood === 'hunt') hooks.onHunt?.();
       if (reluctant) {
@@ -845,7 +861,7 @@ export function createVfx(sceneApi, bannerEl) {
           color: def.color, speed: 2.5, up: 2.1, size: 0.28, additive: kind !== 'mer' && kind !== 'esc',
         });
       }
-      return tween(0.32, () => {}, lin);
+      return tween(0.55, () => {}, lin);
     }
 
     // Full mode: crisp 2.5D illustrated standee pop-up!
@@ -884,8 +900,8 @@ export function createVfx(sceneApi, bannerEl) {
     }
     const rootScale = g.scale.x;
 
-    const [t1, t2] = moodTitle(def, kind, as, mood);
-    showBanner(t1, t2, reluctant ? '#9fb3c8' : def.accentCss, total * 1000);
+    const [t1, t2] = moodTitle(def, kind, as, mood, hooks.seed);
+    showBanner(t1, t2, reluctant ? '#9fb3c8' : def.accentCss, Math.max(2100, total * 1000 + 250));
     moodStart(def, kind, base, as, mood);
 
     return tween(total, (k) => {
@@ -925,6 +941,194 @@ export function createVfx(sceneApi, bannerEl) {
     }, lin).then(() => {
       if (g.parent) g.parent.remove(g);
       g.userData.reset();
+    });
+  }
+
+  // --- Cinematic Finisher 1: Mermaid catches Pirate King (+50) ---
+  // Darken deep-sea vignette -> vortex capture -> BANG cyan-gold flash & explosion!
+  function clashMermaidKing(skPos, merPos, mode = 'full', seed = null) {
+    const [t1, t2] = pickSubtitle('clashMermaidKing', seed);
+    if (mode === 'off') {
+      sfx.clashMermaid();
+      showBanner(t1, t2, '#85f2e6', 2300, true);
+      return Promise.resolve();
+    }
+    const from = skPos.clone(); from.y = TABLE_Y + 0.04;
+    const to = merPos.clone(); to.y = TABLE_Y + 0.04;
+
+    sfx.clashMermaid();
+    setCinematic('dark-sea');
+    pulseFxLight(0x28d6cc, 72, 1.8, 0.72);
+    pulseCameraZoom(0.68, 1.6);
+    lightPillar(to, 0x3ef0e0, 1.45);
+    ringWave(from, 0x62f2e8, 2.8, 0.55);
+
+    if (mode === 'fast') {
+      showBanner(t1, t2, '#85f2e6', 1800, true);
+      return tween(0.9, (k) => {
+        if (k > 0.45 && cineEl?.classList.contains('dark-sea')) {
+          setCinematic('flash-sea', 520);
+          shakeCamera(0.32, 0.45);
+          ringWave(to, 0x85f2e6, 4.4, 0.72);
+          particleBurst(to.clone().add(V3(0, 0.7, 0)), 'star', 24, { color: 0xffe484, speed: 3.4, up: 3.0, size: 0.36 });
+        }
+      }, lin).then(() => setCinematic(''));
+    }
+
+    const kingG = getStandee(hasArt('sk-sad') ? 'sk-sad' : 'sk');
+    const merG = getStandee(hasArt('mer-joy') ? 'mer-joy' : 'mer');
+    kingG.userData.reset();
+    merG.userData.reset();
+    if (kingG.parent) kingG.parent.remove(kingG);
+    if (merG.parent) merG.parent.remove(merG);
+    kingG.position.copy(from);
+    merG.position.copy(to);
+    world.add(kingG);
+    world.add(merG);
+
+    const ku = kingG.userData;
+    const mu = merG.userData;
+    if (ku.sunburst) ku.sunburst.visible = false;
+    ku.frontMat.color.setHex(0xd4e4f4);
+
+    const total = 2.15;
+    let flashed = false;
+    let vortexBurst = false;
+    return tween(total, (k) => {
+      const t = k * total;
+      if (t < 0.42) {
+        const e = easeBack(t / 0.42);
+        mu.figure.scale.set(1.12, Math.max(0.05, e * 1.12), 1);
+        mu.figure.rotation.z = Math.sin(t * 14) * 0.06;
+        ku.figure.scale.set(0.95, Math.max(0.05, e * 0.95), 1);
+        ku.figure.rotation.z = Math.sin(t * 44) * 0.08;
+      } else if (t < 1.18) {
+        if (!flashed) {
+          flashed = true;
+          setCinematic('flash-sea', 540);
+          showBanner(t1, t2, '#85f2e6', 2500, true);
+          shakeCamera(0.4, 0.58);
+          sfx.shrink();
+          ringWave(to, 0xffffff, 4.6, 0.72);
+          ringWave(to, 0x4ae0d0, 3.6, 0.65);
+          particleBurst(from.clone().add(V3(0, 0.65, 0)), 'drop', 22, { color: 0x8ef2ff, speed: 2.8, up: 3.0, size: 0.28, additive: false, opacity: 0.92 });
+        }
+        const q = (t - 0.42) / 0.76;
+        const e = q * q;
+        kingG.position.lerpVectors(from, to, e);
+        kingG.position.y = from.y + Math.sin(q * Math.PI) * 0.95;
+        kingG.rotation.y = q * Math.PI * 4.5;
+        kingG.scale.setScalar(Math.max(0.01, 0.9 * (1 - e)));
+        mu.figure.position.y = 0.09 + Math.abs(Math.sin(t * 11)) * 0.16;
+        mu.figure.rotation.z = Math.sin(t * 9) * 0.08;
+        mu.figure.scale.set(1.14, 1.14, 1);
+      } else {
+        if (!vortexBurst) {
+          vortexBurst = true;
+          kingG.visible = false;
+          shakeCamera(0.28, 0.4);
+          ringWave(to, 0xffe27a, 4.2, 0.72);
+          particleBurst(to.clone().add(V3(0, 0.85, 0)), 'star', 28, { color: 0xffe484, speed: 3.6, up: 3.2, size: 0.36, life: 0.95 });
+          particleBurst(to.clone().add(V3(0, 0.7, 0)), 'drop', 18, { color: 0x9ef7ff, speed: 2.9, up: 2.8, size: 0.26, additive: false });
+        }
+        const q = (t - 1.18) / (total - 1.18);
+        if (q < 0.72) {
+          mu.figure.position.y = 0.09 + Math.abs(Math.sin(t * 12)) * 0.18;
+          mu.figure.rotation.z = Math.sin(t * 8) * 0.07;
+        } else {
+          const out = (q - 0.72) / 0.28;
+          mu.figure.scale.setScalar(Math.max(0.01, 1.14 * (1 - out * out)));
+          mu.pedestal.scale.setScalar(Math.max(0.01, 1 - out));
+        }
+      }
+    }, lin).then(() => {
+      setCinematic('');
+      kingG.visible = true;
+      if (kingG.parent) kingG.parent.remove(kingG);
+      if (merG.parent) merG.parent.remove(merG);
+      kingG.userData.reset();
+      merG.userData.reset();
+    });
+  }
+
+  // --- Cinematic Finisher 2: Pirate King captures Pirates (+30 per pirate) ---
+  // Royal crimson-gold darken -> giant King rises -> BANG golden thunder flash & pirate bow!
+  function clashKingPirates(kingPos, capturedList, mode = 'full', seed = null) {
+    const count = capturedList.length;
+    const [t1, t2] = pickSubtitle('clashKingPirates', seed);
+    const title = `${t1} (+${30 * count})`;
+    if (mode === 'off') {
+      sfx.clashKing();
+      showBanner(title, t2, '#ffe07d', 2300, true);
+      return Promise.resolve();
+    }
+    const base = kingPos.clone(); base.y = TABLE_Y + 0.04;
+
+    sfx.clashKing();
+    setCinematic('dark-king');
+    pulseFxLight(0xffbe3b, 78, 1.85, 0.75);
+    pulseCameraZoom(0.68, 1.55);
+    lightPillar(base, 0xffc842, 1.5);
+
+    if (mode === 'fast') {
+      showBanner(title, t2, '#ffe07d', 1800, true);
+      return tween(0.9, (k) => {
+        if (k > 0.42 && cineEl?.classList.contains('dark-king')) {
+          setCinematic('flash-gold', 560);
+          shakeCamera(0.36, 0.5);
+          ringWave(base, 0xffd866, 4.8, 0.72);
+          particleBurst(base.clone().add(V3(0, 0.9, 0)), 'star', 26, { color: 0xffe484, speed: 3.6, up: 3.0, size: 0.36 });
+        }
+      }, lin).then(() => setCinematic(''));
+    }
+
+    const kingG = getStandee('sk');
+    kingG.userData.reset();
+    if (kingG.parent) kingG.parent.remove(kingG);
+    kingG.position.copy(base);
+    world.add(kingG);
+    const ku = kingG.userData;
+
+    const total = 2.05;
+    let struck = false;
+    return tween(total, (k) => {
+      const t = k * total;
+      if (t < 0.38) {
+        const e = easeBack(t / 0.38);
+        ku.pedestal.scale.setScalar(Math.min(1.15, e * 1.15));
+        ku.figure.scale.setScalar(Math.max(0.05, e * 1.24));
+        if (ku.sunburst) ku.sunburst.rotation.z = t * 2.5;
+      } else if (t < 1.68) {
+        if (!struck) {
+          struck = true;
+          setCinematic('flash-gold', 560);
+          showBanner(title, t2, '#ffe07d', 2500, true);
+          shakeCamera(0.44, 0.62);
+          ringWave(base, 0xffffff, 5.2, 0.75);
+          ringWave(base, 0xffcf4a, 4.1, 0.68);
+          slashArc(base.clone().add(V3(0, 1.2, 0.42)), 0xffe699, -0.35, 1.55);
+          particleBurst(base.clone().add(V3(0, 1.1, 0.2)), 'star', 30, { color: 0xffe27a, speed: 3.8, up: 3.2, size: 0.38, life: 0.95 });
+          particleBurst(base.clone().add(V3(0, 0.5, 0)), 'glow', 20, { color: 0xffa838, speed: 3.2, up: 2.2, size: 0.34, life: 0.85 });
+          capturedList.forEach((cap, idx) => {
+            setTimeout(() => {
+              sfx.bow();
+              popStandee(cap.kind === 'tig' ? 'tig-sad' : 'pir-sad', cap.pos, { scale: 0.72, motion: 'sad', hold: 0.85, mode });
+              coinsTo(cap.pos, base, 3);
+            }, idx * 180);
+          });
+        }
+        ku.figure.scale.setScalar(1.24 + Math.sin(t * 9) * 0.04);
+        ku.figure.rotation.y = Math.sin(t * 4.5) * 0.16;
+        if (ku.sunburst) ku.sunburst.rotation.z = t * 2.8;
+      } else {
+        const out = (t - 1.68) / (total - 1.68);
+        ku.figure.scale.setScalar(Math.max(0.01, 1.24 * (1 - out * out)));
+        ku.pedestal.scale.setScalar(Math.max(0.01, 1.15 * (1 - out)));
+      }
+    }, lin).then(() => {
+      setCinematic('');
+      if (kingG.parent) kingG.parent.remove(kingG);
+      kingG.userData.reset();
     });
   }
 
@@ -1096,6 +1300,8 @@ export function createVfx(sceneApi, bannerEl) {
     trickWinBurst,
     medallionCheer,
     showBanner,
+    clashMermaidKing,
+    clashKingPirates,
     kingShrink,
     popStandee,
     coinsTo,

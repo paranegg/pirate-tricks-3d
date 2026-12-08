@@ -36,6 +36,21 @@ const ART_MAP = {
 
 let sheets = [null, null];
 let loadedPromise = null;
+let maxAnisotropy = 16;
+
+export function setMaxAnisotropy(val) {
+  if (Number.isFinite(val) && val > 0) {
+    maxAnisotropy = Math.min(16, val);
+    for (const tex of cardTexCache.values()) {
+      tex.anisotropy = maxAnisotropy;
+      tex.needsUpdate = true;
+    }
+    if (backTexture) {
+      backTexture.anisotropy = maxAnisotropy;
+      backTexture.needsUpdate = true;
+    }
+  }
+}
 
 function loadImage(url) {
   return new Promise((resolve) => {
@@ -92,17 +107,27 @@ function drawArtCell(g, key, x, y, w, h) {
     rh = sw / dstRatio;
     ry = sy + (sh - rh) * 0.5;
   }
+  g.save();
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  if ('filter' in g) g.filter = 'contrast(1.09) saturate(1.08)';
   g.drawImage(img, rx, ry, rw, rh, x, y, w, h);
+  g.restore();
   return true;
 }
 
 function renderCardFace(c, tig) {
-  const W = 360;
-  const H = 504;
+  // High-DPI 512x716 card canvas so 3D perspective mipmaps stay razor-sharp
+  const BASE_W = 360;
+  const BASE_H = 504;
+  const SCALE = 512 / BASE_W;
+  const W = BASE_W;
+  const H = BASE_H;
   const cv = document.createElement('canvas');
-  cv.width = W;
-  cv.height = H;
+  cv.width = Math.round(BASE_W * SCALE);
+  cv.height = Math.round(BASE_H * SCALE);
   const g = cv.getContext('2d');
+  g.scale(SCALE, SCALE);
   const kind = c.t === 's' ? c.suit : c.t;
   const pal = ACCENT[kind] || ACCENT.p;
   const isSpecial = c.t !== 's';
@@ -334,7 +359,9 @@ function getCardTexture(c, tig) {
   if (!cardTexCache.has(key)) {
     const tex = new THREE.CanvasTexture(getCardCanvas(c, tig));
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = maxAnisotropy;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     cardTexCache.set(key, tex);
   }
   return cardTexCache.get(key);
@@ -345,7 +372,7 @@ function getBackTexture() {
   if (!backTexture) {
     backTexture = new THREE.CanvasTexture(renderCardBack());
     backTexture.colorSpace = THREE.SRGBColorSpace;
-    backTexture.anisotropy = 4;
+    backTexture.anisotropy = maxAnisotropy;
   }
   return backTexture;
 }
@@ -376,8 +403,8 @@ function idToCard(id) {
 }
 
 // Shared 3D card geometry & base materials (zero per-card leaks)
-export const CARD_W = 0.96;
-export const CARD_H = 1.344;
+export const CARD_W = 1.02;
+export const CARD_H = 1.428;
 export const CARD_T = 0.024;
 
 const cardGeo = new THREE.BoxGeometry(CARD_W, CARD_H, CARD_T);
@@ -408,18 +435,21 @@ const winBorderTex = (() => {
 function getFrontMat(c, tig) {
   const key = c.id + (tig ? ':' + tig : '');
   if (!cardMatCache.has(key)) {
-    const isSpecial = c.t !== 's' || (c.suit === 'b' && c.n === 14);
+    const tex = getCardTexture(c, tig);
     const mat = new THREE.MeshStandardMaterial({
-      map: getCardTexture(c, tig),
-      roughness: isSpecial ? 0.36 : 0.46,
-      metalness: isSpecial ? 0.14 : 0.04,
+      map: tex,
+      emissive: 0xffffff,
+      emissiveMap: tex,
+      emissiveIntensity: 0.18,
+      roughness: 0.76,
+      metalness: 0.02,
     });
     cardMatCache.set(key, mat);
   }
   const m = cardMatCache.get(key);
   m.color.setHex(0xffffff);
-  m.emissive.setHex(0x000000);
-  m.emissiveIntensity = 0;
+  m.emissive.setHex(0xffffff);
+  m.emissiveIntensity = 0.18;
   return m;
 }
 
@@ -457,18 +487,18 @@ export function setCardVisualState(mesh, { leading = false, beaten = false } = {
   u.leading = leading;
   u.beaten = beaten;
   if (beaten) {
-    u.frontMat.color.setHex(0xb4afa4);
-    u.frontMat.emissive.setHex(0x000000);
-    u.frontMat.emissiveIntensity = 0;
+    u.frontMat.color.setHex(0xbcb6aa);
+    u.frontMat.emissive.setHex(0xffffff);
+    u.frontMat.emissiveIntensity = 0.05;
     u.haloMat.opacity = 0;
   } else if (leading) {
     u.frontMat.color.setHex(0xffffff);
-    u.frontMat.emissive.setHex(0x3a2a0a);
-    u.frontMat.emissiveIntensity = 0.25;
+    u.frontMat.emissive.setHex(0xfff5dc);
+    u.frontMat.emissiveIntensity = 0.28;
   } else {
     u.frontMat.color.setHex(0xffffff);
-    u.frontMat.emissive.setHex(0x000000);
-    u.frontMat.emissiveIntensity = 0;
+    u.frontMat.emissive.setHex(0xffffff);
+    u.frontMat.emissiveIntensity = 0.18;
     u.haloMat.opacity = 0;
   }
 }

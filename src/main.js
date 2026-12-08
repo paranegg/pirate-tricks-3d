@@ -4,11 +4,12 @@
 import * as THREE from 'three';
 import { SK, SUIT_IC, SUIT_NAME, SPECIAL_META } from './engine.js';
 import { prefs, unlockAudio, setMusicActive, updateLevels, sfx } from './audio.js';
-import { loadCardAssets, getCardURL, makeCardMesh, setCardVisualState, releaseCardMesh } from './cards.js';
+import { loadCardAssets, setMaxAnisotropy, getCardURL, makeCardMesh, setCardVisualState, releaseCardMesh } from './cards.js';
 import { createScene, easeOut, easeInOut, lin } from './scene.js';
 import { createVfx } from './vfx.js';
 import { createSession, loadSavedRoom } from './network.js';
 import { entryMood, trickEvents } from './moods.js';
+import { pickSubtitle } from './subtitles.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -25,6 +26,7 @@ let fxMode = FX_MODES.includes(localStorage.getItem(LS_FX)) ? localStorage.getIt
 
 // --- 3D Scene & VFX ---
 const sceneApi = createScene($('#scene-canvas'), () => SPEED);
+setMaxAnisotropy(sceneApi.renderer.capabilities.getMaxAnisotropy());
 const { world, camera, TABLE_Y, tween, onFrame, createSeatMedallion, updateSeatChips, disposeSeatMedallion } = sceneApi;
 const vfx = createVfx(sceneApi, $('#fx-banner'));
 sceneApi.setDemandFn(() => (
@@ -337,7 +339,9 @@ function spawnTableCard(play, v, orderIdx) {
   if (card.t !== 's') {
     const mood = entryMood(v.trick.slice(0, orderIdx), play, moodContext(v));
     rec.mood = mood;
+    const seed = `${v.round}:${v.trick.length}:${play.seat}:${card.id}:${mood}`;
     fullAnim = landPromise.then(() => vfx.runSpecial(card.t, to, tig, fxMode, mood, {
+      seed,
       onHunt: () => flinchKing(),
     }));
   }
@@ -396,40 +400,39 @@ async function playTrickOutcome(v, w) {
   const isMe = (seat) => seat === v.you;
   const who = (seat) => (isMe(seat) ? '내' : `${v.players[seat].name}`);
 
+  const trickSeed = `${v.round}:${v.trick.map((p) => p.card.id).join('-')}`;
   for (const e of events) {
     if (!view || view.phase !== 'trickEnd') return;
     if (e.type === 'mermaidCatchesKing') {
       const sk = recAt(v.trick, e.skIdx);
       const mer = recAt(v.trick, e.winIdx);
-      vfx.showBanner('🧜‍♀️ 머메이드가 해적왕을 잡았다!', '해적왕 포획 보너스 +50', '#85f2e6', 1500);
-      if (showFx && sk && mer) {
-        deflateCard(sk, 0.55, 0.4);
-        await vfx.kingShrink(sk.to, mer.to, fxMode);
-        vfx.coinsTo(sk.to, medallionPos(w), 3);
-        await vfx.popStandee('mer-joy', mer.to, { scale: 0.8, motion: 'joy', mode: fxMode });
+      if (sk && mer) {
+        deflateCard(sk, 0.52, 0.42);
+        await vfx.clashMermaidKing(sk.to, mer.to, fxMode, trickSeed);
+        if (showFx) vfx.coinsTo(sk.to, medallionPos(w), 6);
+      } else {
+        const [t1, t2] = pickSubtitle('clashMermaidKing', trickSeed);
+        vfx.showBanner(t1, t2, '#85f2e6', 2300, true);
       }
     } else if (e.type === 'kingCatchesPirates') {
       const sk = recAt(v.trick, e.winIdx);
-      const n = e.pirIdxs.length;
-      vfx.showBanner(`👑 해적 ${n}명 포획!`, `보너스 +${30 * n}`, '#ffe07d', 1300);
-      if (showFx && sk) {
-        const first = recAt(v.trick, e.pirIdxs[0]);
-        if (first) vfx.popStandee(first.card.t === 'tig' ? 'tig-sad' : 'pir-sad', first.to, { scale: 0.7, motion: 'sad', hold: 0.5, mode: fxMode });
-        for (const i of e.pirIdxs) {
-          const pr = recAt(v.trick, i);
-          if (!pr) continue;
-          sfx.bow();
-          deflateCard(pr, 0.6, 0.3);
-          vfx.coinsTo(pr.to, sk.to, 1);
-          await sleep(fxMode === 'fast' ? 120 : 260);
-        }
-        await sleep(200);
+      const captured = e.pirIdxs
+        .map((i) => recAt(v.trick, i))
+        .filter(Boolean)
+        .map((r) => ({ rec: r, pos: r.to, kind: r.card.t }));
+      if (sk && captured.length) {
+        captured.forEach((c) => deflateCard(c.rec, 0.58, 0.35));
+        await vfx.clashKingPirates(sk.to, captured, fxMode, trickSeed);
+        if (showFx) vfx.coinsTo(sk.to, medallionPos(w), Math.min(8, captured.length * 3));
+      } else {
+        const [t1, t2] = pickSubtitle('clashKingPirates', trickSeed);
+        vfx.showBanner(`${t1} (+${30 * e.pirIdxs.length})`, t2, '#ffe07d', 2300, true);
       }
     } else if (e.type === 'overtaken') {
       if (showFx) {
         const sadKey = { pir: 'pir-sad', tig: 'tig-sad', mer: 'mer-sad' };
         const r0 = recAt(v.trick, e.idxs[0]);
-        if (r0 && sadKey[r0.card.t]) vfx.popStandee(sadKey[r0.card.t], r0.to, { scale: 0.7, motion: 'sad', hold: 0.45, mode: fxMode });
+        if (r0 && sadKey[r0.card.t]) vfx.popStandee(sadKey[r0.card.t], r0.to, { scale: 0.72, motion: 'sad', hold: 0.85, mode: fxMode });
         e.idxs.forEach((i) => {
           const r = recAt(v.trick, i);
           deflateCard(r, 0.78, 0.3);
@@ -437,29 +440,30 @@ async function playTrickOutcome(v, w) {
             color: 0xb9b4aa, speed: 0.6, up: 0.6, size: 0.35, gravity: 0.2, additive: false, opacity: 0.45, life: 0.6,
           });
         });
-        await sleep(fxMode === 'full' ? 650 : 260);
+        await sleep(fxMode === 'full' ? 850 : 300);
       }
     } else if (e.type === 'allEscape') {
       const r = recAt(v.trick, e.idx);
-      if (showFx && r) vfx.popStandee('esc-panic', r.to, { scale: 0.75, motion: 'panic', hold: 0.6, mode: fxMode });
-      vfx.showBanner('🚣 모두 백기!', `${who(w)} 어쩔 수 없이 트릭을 가져간다`, '#8bf0cd', 1300);
-      if (!isMe(w)) saySeat(w, '어... 내가?', 1300);
-      await sleep(fxMode === 'full' ? 900 : 300);
+      const [t1, t2] = pickSubtitle('allEscape', trickSeed);
+      if (showFx && r) vfx.popStandee('esc-panic', r.to, { scale: 0.8, motion: 'panic', hold: 1.05, mode: fxMode });
+      vfx.showBanner(t1, `${who(w)} — ${t2}`, '#8bf0cd', 2200);
+      if (!isMe(w)) saySeat(w, '어... 내가?!', 1600);
+      await sleep(fxMode === 'full' ? 1300 : 400);
     } else if (e.type === 'exact') {
       if (showFx) vfx.targetHit(medallionPos(e.seat));
       const wr = recAt(v.trick, SK.trickWinner(v.trick));
       if (showFx && wr) {
-        if (wr.card.t === 'pir') await vfx.popStandee('pir-cheer', wr.to, { scale: 0.75, motion: 'joy', hold: 0.55, mode: fxMode });
-        else if (wr.card.t === 'esc') await vfx.popStandee('esc-joy', wr.to, { scale: 0.75, motion: 'joy', hold: 0.55, mode: fxMode });
+        if (wr.card.t === 'pir') await vfx.popStandee('pir-cheer', wr.to, { scale: 0.8, motion: 'joy', hold: 0.95, mode: fxMode });
+        else if (wr.card.t === 'esc') await vfx.popStandee('esc-joy', wr.to, { scale: 0.8, motion: 'joy', hold: 0.95, mode: fxMode });
       }
-      if (isMe(e.seat)) vfx.showBanner('🎯 예측 달성!', '이제부터는 지면 됩니다', '#9cffb8', 1200);
-      else saySeat(e.seat, '🎯 딱 맞췄다!', 1300);
+      if (isMe(e.seat)) vfx.showBanner('🎯 예측 달성!', '이제부터는 지면 완벽합니다', '#9cffb8', 1900);
+      else saySeat(e.seat, '🎯 딱 맞췄다!', 1500);
     } else if (e.type === 'bust' || e.type === 'zeroBust') {
       const zero = e.type === 'zeroBust';
       if (showFx) vfx.bustCloud(medallionPos(e.seat), zero);
-      const text = zero ? '0 예측이 깨졌다...' : '💥 예측 초과...';
-      if (isMe(e.seat)) vfx.showBanner(text, zero ? '이번 라운드는 감점' : '원치 않는 트릭을 가져왔다', '#9fb3c8', 1300);
-      else saySeat(e.seat, text, 1400);
+      const text = zero ? '💥 0 예측이 깨졌다...' : '💥 예측 초과...';
+      if (isMe(e.seat)) vfx.showBanner(text, zero ? '이번 라운드는 큰 감점!' : '원치 않는 트릭을 가져왔다', '#9fb3c8', 1900);
+      else saySeat(e.seat, text, 1500);
     }
   }
 }
@@ -487,9 +491,9 @@ function triggerTrickEndSweep(v) {
     bounceMedallion(w, true);
     if (w !== v.you) saySeat(w, bonus ? `보너스 +${bonus}!` : '내 트릭!', 1300);
 
-    await sleep(380);
-    await withTimeout(playTrickOutcome(v, w), 4000);
-    await sleep(480);
+    await sleep(360);
+    await withTimeout(playTrickOutcome(v, w), 6200);
+    await sleep(460);
     if (!view || view.phase !== 'trickEnd') return;
 
     const dest = w === v.you
@@ -521,11 +525,11 @@ function triggerTrickEndSweep(v) {
 const session = createSession({
   getSpeed: () => SPEED,
   waitBeforeBotTurn: async () => {
-    if (pendingAnims.length) await withTimeout(Promise.all(pendingAnims.slice()), 4000);
+    if (pendingAnims.length) await withTimeout(Promise.all(pendingAnims.slice()), 4800);
   },
   waitBeforeFinishTrick: async () => {
-    if (trickSweepPromise) await withTimeout(trickSweepPromise, 8000);
-    else if (pendingAnims.length) await withTimeout(Promise.all(pendingAnims.slice()), 4000);
+    if (trickSweepPromise) await withTimeout(trickSweepPromise, 10500);
+    else if (pendingAnims.length) await withTimeout(Promise.all(pendingAnims.slice()), 4800);
   },
   onStatusMsg: (msg) => {
     noticeText = msg;
@@ -549,6 +553,7 @@ const session = createSession({
     $('#hud-top').classList.remove('on');
     $('#status-bar').classList.remove('on');
     $('#hand-dock').innerHTML = '';
+    lastHandSignature = '';
     $('#lobby-overlay').classList.remove('on');
     $('#title-overlay').classList.add('on');
     if (lastCode) $('#inp-code').value = lastCode;
@@ -565,6 +570,7 @@ const session = createSession({
     $('#hud-top').classList.remove('on');
     $('#status-bar').classList.remove('on');
     $('#hand-dock').innerHTML = '';
+    lastHandSignature = '';
     $('#title-overlay').classList.remove('on');
     renderLobby(lv, m);
     $('#lobby-overlay').classList.add('on');
@@ -814,13 +820,17 @@ function clearDragGhost() {
   $('#drop-hint').classList.remove('on');
 }
 
-function layoutHand() {
+let lastHandSignature = '';
+let lastDockSize = { w: 0, h: 0 };
+
+function layoutHand(instant = false) {
   const dock = $('#hand-dock');
   const cards = [...dock.children];
   const n = cards.length;
   if (!n) return;
   const W = dock.clientWidth || window.innerWidth;
   const H = dock.clientHeight || 160;
+  lastDockSize = { w: W, h: H };
   const cw = Math.min(114, (H - 18) / 1.4, Math.max(64, W / (n * 0.56 + 1.1)));
   dock.style.setProperty('--cw', cw.toFixed(1) + 'px');
   const step = n > 1 ? Math.min(cw * 0.8, (W - cw - 24) / (n - 1)) : 0;
@@ -829,6 +839,7 @@ function layoutHand() {
   const mid = (n - 1) / 2;
   const spread = n > 1 ? Math.min(4.2, 26 / Math.max(1, n - 1)) : 0;
 
+  if (instant) dock.classList.add('no-trans');
   cards.forEach((el, i) => {
     const sel = el.dataset.id === selectedCardId;
     const off = i - mid;
@@ -840,72 +851,123 @@ function layoutHand() {
     el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) rotate(${rot.toFixed(2)}deg) scale(${sc})`;
     el.style.zIndex = sel ? '50' : String(i + 1);
   });
+  if (instant) {
+    void dock.offsetWidth;
+    dock.classList.remove('no-trans');
+  }
+}
+
+function attachHandCardEvents(el, cardId) {
+  el.addEventListener('pointerdown', (e) => {
+    if (el.disabled) return;
+    startCardDrag(e, el, cardId);
+  });
+  el.addEventListener('keydown', (e) => {
+    if (el.disabled) return;
+    const dock = $('#hand-dock');
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      unlockAudio();
+      if (selectedCardId === cardId) {
+        tryPlayCard(cardId, true);
+      } else {
+        selectedCardId = cardId;
+        sfx.select();
+        renderHand(view, false, cardId);
+        syncActionPanels(view);
+      }
+      return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+      const playableBtns = [...dock.querySelectorAll('.hcard.ok')];
+      if (!playableBtns.length) return;
+      e.preventDefault();
+      const curIdx = playableBtns.indexOf(el);
+      let nextIdx = curIdx;
+      if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + playableBtns.length) % playableBtns.length;
+      else if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % playableBtns.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = playableBtns.length - 1;
+      playableBtns[nextIdx]?.focus();
+    }
+  });
+}
+
+function updateHandCardButton(el, c, myTurn, canPlay, isSel) {
+  const cardLabel = c.t === 's' ? `${SUIT_NAME[c.suit]} ${c.n}` : (SPECIAL_META[c.t]?.name || c.t);
+  el.classList.toggle('ok', canPlay);
+  el.classList.toggle('dim', myTurn && !canPlay);
+  el.classList.toggle('sel', isSel);
+  el.disabled = !canPlay;
+  el.setAttribute('aria-pressed', String(isSel));
+  el.setAttribute('aria-label', canPlay
+    ? `${cardLabel}${isSel ? ' (선택됨, 엔터로 내기)' : ' (낼 수 있음)'}`
+    : `${cardLabel} (지금 낼 수 없음)`);
 }
 
 function renderHand(v, deal = false, focusCardId = null) {
   const dock = $('#hand-dock');
   const prevFocusId = focusCardId ?? (document.activeElement?.closest?.('.hcard')?.dataset?.id || null);
-  dock.innerHTML = '';
   const myTurn = v.phase === 'play' && v.turn === v.you;
   const okSet = new Set(myTurn ? v.playable : []);
+  const sig = v.hand.map((c) => c.id).join(',');
+
+  // Reconcile in-place when card list hasn't changed (prevents swooshing/jitter on every bot action!)
+  if (!deal && sig === lastHandSignature && dock.children.length === v.hand.length) {
+    v.hand.forEach((c, i) => {
+      const el = dock.children[i];
+      if (!el) return;
+      const canPlay = myTurn && okSet.has(c.id);
+      updateHandCardButton(el, c, myTurn, canPlay, c.id === selectedCardId);
+    });
+    layoutHand(false);
+    if (prevFocusId && myTurn && okSet.has(prevFocusId)) {
+      const target = dock.querySelector(`.hcard.ok[data-id="${CSS.escape(prevFocusId)}"]`);
+      if (target) target.focus({ preventScroll: true });
+    }
+    return;
+  }
+
+  // Reuse existing DOM nodes for cards still in hand (smoothly closes the gap when 1 card is played)
+  const existing = new Map();
+  if (!deal) {
+    for (const el of [...dock.children]) {
+      if (el.dataset.id) existing.set(el.dataset.id, el);
+    }
+  }
+  dock.innerHTML = '';
+  lastHandSignature = sig;
 
   v.hand.forEach((c, i) => {
     const canPlay = myTurn && okSet.has(c.id);
     const isSel = c.id === selectedCardId;
-    const cardLabel = c.t === 's' ? `${SUIT_NAME[c.suit]} ${c.n}` : (SPECIAL_META[c.t]?.name || c.t);
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.className = 'hcard' + (canPlay ? ' ok' : '') + (myTurn && !canPlay ? ' dim' : '') + (isSel ? ' sel' : '');
-    el.dataset.id = c.id;
-    el.disabled = !canPlay;
-    el.setAttribute('aria-pressed', String(isSel));
-    el.setAttribute('aria-label', canPlay
-      ? `${cardLabel}${isSel ? ' (선택됨, 엔터로 내기)' : ' (낼 수 있음)'}`
-      : `${cardLabel} (지금 낼 수 없음)`);
-    const img = new Image();
-    img.src = getCardURL(c);
-    img.alt = '';
-    img.draggable = false;
-    el.appendChild(img);
-
+    let el = existing.get(c.id);
+    if (!el) {
+      el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'hcard';
+      el.dataset.id = c.id;
+      const img = new Image();
+      img.src = getCardURL(c);
+      img.alt = '';
+      img.draggable = false;
+      el.appendChild(img);
+      attachHandCardEvents(el, c.id);
+    }
+    el.classList.remove('dragging-src');
+    updateHandCardButton(el, c, myTurn, canPlay, isSel);
     if (deal) {
       el.classList.add('deal');
-      el.style.animationDelay = (i * 55) + 'ms';
-    }
-    if (canPlay) {
-      el.addEventListener('pointerdown', (e) => startCardDrag(e, el, c.id));
-      el.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          unlockAudio();
-          if (selectedCardId === c.id) {
-            tryPlayCard(c.id, true);
-          } else {
-            selectedCardId = c.id;
-            sfx.select();
-            renderHand(view, false, c.id);
-            syncActionPanels(view);
-          }
-          return;
-        }
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
-          const playableBtns = [...dock.querySelectorAll('.hcard.ok')];
-          if (!playableBtns.length) return;
-          e.preventDefault();
-          const curIdx = playableBtns.indexOf(el);
-          let nextIdx = curIdx;
-          if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + playableBtns.length) % playableBtns.length;
-          else if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % playableBtns.length;
-          else if (e.key === 'Home') nextIdx = 0;
-          else if (e.key === 'End') nextIdx = playableBtns.length - 1;
-          playableBtns[nextIdx]?.focus();
-        }
-      });
+      const img = el.querySelector('img');
+      if (img) img.style.animationDelay = (i * 45) + 'ms';
+    } else {
+      el.classList.remove('deal');
     }
     dock.appendChild(el);
   });
-  layoutHand();
-  requestAnimationFrame(layoutHand);
+
+  // Place freshly dealt cards directly at their final fan coordinates (no horizontal fly-in!)
+  layoutHand(deal || existing.size === 0);
 
   if (prevFocusId && myTurn && okSet.has(prevFocusId)) {
     const target = dock.querySelector(`.hcard.ok[data-id="${CSS.escape(prevFocusId)}"]`);
@@ -1222,6 +1284,10 @@ function showAudioModal() {
       <label for="aud-sfx-v">효과음 볼륨 (<span id="aud-sfx-out">${prefs.effectsVolume}%</span>)</label>
       <input type="range" id="aud-sfx-v" min="0" max="100" value="${prefs.effectsVolume}">
     </div>
+    <div class="audio-row">
+      <label for="aud-amb">밤바다 파도 환경음</label>
+      <input type="checkbox" id="aud-amb" ${prefs.ambience ? 'checked' : ''}>
+    </div>
     <div class="row center" style="margin-top:16px">
       <button type="button" class="btn" id="btn-modal-close">확인</button>
     </div>
@@ -1231,6 +1297,7 @@ function showAudioModal() {
   $('#aud-bgm-v').oninput = (e) => { unlockAudio(); prefs.musicVolume = Number(e.target.value); $('#aud-bgm-out').textContent = prefs.musicVolume + '%'; updateLevels(); };
   $('#aud-sfx').onchange = (e) => { unlockAudio(); prefs.effects = e.target.checked; updateLevels(); };
   $('#aud-sfx-v').oninput = (e) => { unlockAudio(); prefs.effectsVolume = Number(e.target.value); $('#aud-sfx-out').textContent = prefs.effectsVolume + '%'; updateLevels(); };
+  $('#aud-amb').onchange = (e) => { unlockAudio(); prefs.ambience = e.target.checked; updateLevels(); };
   $('#btn-modal-close').onclick = closeModal;
 }
 
@@ -1321,12 +1388,20 @@ function runAutoStep(v) {
 
 window.addEventListener('resize', () => {
   if (view) {
-    layoutHand();
+    layoutHand(true);
     updateSeatLabels(view);
   }
 });
 if (typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(() => { if (view) layoutHand(); }).observe($('#hand-dock'));
+  new ResizeObserver(() => {
+    if (!view) return;
+    const dock = $('#hand-dock');
+    const w = dock.clientWidth;
+    const h = dock.clientHeight;
+    if (Math.abs(w - lastDockSize.w) >= 2 || Math.abs(h - lastDockSize.h) >= 2) {
+      layoutHand(true);
+    }
+  }).observe($('#hand-dock'));
 }
 
 // --- Boot: Load card artwork sheets, render title fan, restore or auto-start ---
@@ -1359,9 +1434,11 @@ async function boot() {
 
   // Expose debug handle
   window.__pt3d = {
-    sceneApi, vfx, session, SK,
+    sceneApi, vfx, session, SK, sfx,
     getView: () => view,
     demoSpecial: (kind = 'sk', as = 'pir', mood = 'proud') => vfx.runSpecial(kind, new THREE.Vector3(0, TABLE_Y + 0.04, 0), as, fxMode, mood),
+    demoMermaidClash: () => vfx.clashMermaidKing(new THREE.Vector3(-0.9, TABLE_Y + 0.04, -0.3), new THREE.Vector3(0.9, TABLE_Y + 0.04, 0.3), fxMode),
+    demoKingClash: () => vfx.clashKingPirates(new THREE.Vector3(0, TABLE_Y + 0.04, 0), [{ pos: new THREE.Vector3(-1.1, TABLE_Y + 0.04, 0.2), kind: 'pir' }, { pos: new THREE.Vector3(1.1, TABLE_Y + 0.04, -0.2), kind: 'tig' }], fxMode),
   };
 
   const invitedRoom = params.get('room');

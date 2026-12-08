@@ -362,7 +362,7 @@ export function createSession(callbacks) {
         if (waitBeforeFinishTrick) waitBeforeFinishTrick().then(() => { localDone = true; });
         // Solo: only our own screen. Host: our screen + every connected player,
         // capped so a backgrounded or slow phone can't stall the table.
-        const cap = (mode === 'solo' ? 9000 : 8000) * speed();
+        const cap = (mode === 'solo' ? 11500 : 10500) * speed();
         const minWait = mode === 'solo' ? 0 : 1200 * speed();
         for (;;) {
           if (token !== flowToken || !G || G.phase !== 'trickEnd') return;
