@@ -381,13 +381,15 @@ async function playTrickOutcome(v, w) {
         deflateCard(sk, 0.55, 0.4);
         await vfx.kingShrink(sk.to, mer.to, fxMode);
         vfx.coinsTo(sk.to, medallionPos(w), 3);
-        await sleep(250);
+        await vfx.popStandee('mer-joy', mer.to, { scale: 0.8, motion: 'joy', mode: fxMode });
       }
     } else if (e.type === 'kingCatchesPirates') {
       const sk = recAt(v.trick, e.winIdx);
       const n = e.pirIdxs.length;
       vfx.showBanner(`👑 해적 ${n}명 포획!`, `보너스 +${30 * n}`, '#ffe07d', 1300);
       if (showFx && sk) {
+        const first = recAt(v.trick, e.pirIdxs[0]);
+        if (first) vfx.popStandee(first.card.t === 'tig' ? 'tig-sad' : 'pir-sad', first.to, { scale: 0.7, motion: 'sad', hold: 0.5, mode: fxMode });
         for (const i of e.pirIdxs) {
           const pr = recAt(v.trick, i);
           if (!pr) continue;
@@ -400,6 +402,9 @@ async function playTrickOutcome(v, w) {
       }
     } else if (e.type === 'overtaken') {
       if (showFx) {
+        const sadKey = { pir: 'pir-sad', tig: 'tig-sad', mer: 'mer-sad' };
+        const r0 = recAt(v.trick, e.idxs[0]);
+        if (r0 && sadKey[r0.card.t]) vfx.popStandee(sadKey[r0.card.t], r0.to, { scale: 0.7, motion: 'sad', hold: 0.45, mode: fxMode });
         e.idxs.forEach((i) => {
           const r = recAt(v.trick, i);
           deflateCard(r, 0.78, 0.3);
@@ -407,14 +412,18 @@ async function playTrickOutcome(v, w) {
             color: 0xb9b4aa, speed: 0.6, up: 0.6, size: 0.35, gravity: 0.2, additive: false, opacity: 0.45, life: 0.6,
           });
         });
-        await sleep(260);
+        await sleep(fxMode === 'full' ? 650 : 260);
       }
     } else if (e.type === 'allEscape') {
+      const r = recAt(v.trick, e.idx);
+      if (showFx && r) vfx.popStandee('esc-panic', r.to, { scale: 0.75, motion: 'panic', hold: 0.6, mode: fxMode });
       vfx.showBanner('🚣 모두 백기!', `${who(w)} 어쩔 수 없이 트릭을 가져간다`, '#8bf0cd', 1300);
       if (!isMe(w)) saySeat(w, '어... 내가?', 1300);
-      await sleep(300);
+      await sleep(fxMode === 'full' ? 900 : 300);
     } else if (e.type === 'exact') {
       if (showFx) vfx.targetHit(medallionPos(e.seat));
+      const wr = recAt(v.trick, SK.trickWinner(v.trick));
+      if (showFx && wr && wr.card.t === 'pir') await vfx.popStandee('pir-cheer', wr.to, { scale: 0.75, motion: 'joy', hold: 0.55, mode: fxMode });
       if (isMe(e.seat)) vfx.showBanner('🎯 예측 달성!', '이제부터는 지면 됩니다', '#9cffb8', 1200);
       else saySeat(e.seat, '🎯 딱 맞췄다!', 1300);
     } else if (e.type === 'bust' || e.type === 'zeroBust') {

@@ -18,6 +18,26 @@ const STANDEE_URLS = {
   esc: './assets/standee-esc.png',
 };
 
+// Expression art for situational moods: key = '<kind>-<expression>',
+// file = assets/moods/standee-<key>.webp. Swap a file to change a face.
+const MOOD_ART_KEYS = [
+  'pir-smug', 'pir-scared', 'pir-crouch', 'pir-cheer', 'pir-sad',
+  'sk-scared', 'sk-sad', 'mer-hunt', 'mer-sad', 'mer-joy', 'tig-sad', 'esc-panic',
+];
+for (const key of MOOD_ART_KEYS) STANDEE_URLS[key] = `./assets/moods/standee-${key}.webp`;
+
+// Which expression a card wears for an entry mood (missing = the card's own art).
+const MOOD_ART = {
+  'pir:steal': 'pir-smug',
+  'pir:sweat': 'pir-scared',
+  'pir:dumped': 'pir-crouch',
+  'sk:sweat': 'sk-scared',
+  'sk:scared': 'sk-scared',
+  'mer:hunt': 'mer-hunt',
+  'mer:dumped': 'mer-sad',
+  'tig:dumped': 'tig-sad',
+};
+
 // --- Procedural Particle & Ribbon Textures (created once) ---
 const texGlow = canvasTex(64, 64, (g, w, h) => {
   const gr = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
@@ -351,9 +371,12 @@ export function createVfx(sceneApi, bannerEl) {
     });
   }
 
+  // Base standees gate the title screen; expression art streams in behind it.
   function preloadStandees() {
-    return Promise.all(Object.keys(STANDEE_URLS).map(loadTex));
+    MOOD_ART_KEYS.forEach((key) => loadTex(key));
+    return Promise.all(Object.keys(STANDEE_URLS).filter((k) => !k.includes('-')).map(loadTex));
   }
+  const hasArt = (key) => !!standeeTex[key];
 
   const STANDEE_META = {
     pir: { height: 2.05, glowColor: 0xffa84c, edgeColor: 0xf0be54 },
@@ -363,10 +386,12 @@ export function createVfx(sceneApi, bannerEl) {
     esc: { height: 1.92, glowColor: 0x6ce3bd, edgeColor: 0x6ce0ba },
   };
 
-  function getStandee(kind) {
-    if (standeePool[kind]) return standeePool[kind];
-    const meta = STANDEE_META[kind];
-    const tex = standeeTex[kind] || texLoader.load(STANDEE_URLS[kind]);
+  function getStandee(key) {
+    if (standeePool[key]) return standeePool[key];
+    const kind = key.split('-')[0];
+    const isBase = key === kind;
+    const meta = isBase ? STANDEE_META[kind] : { ...STANDEE_META[kind], sunburst: false, miniFlag: false };
+    const tex = standeeTex[key] || texLoader.load(STANDEE_URLS[key]);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
 
@@ -395,8 +420,11 @@ export function createVfx(sceneApi, bannerEl) {
     figure.position.y = 0.09;
     root.add(figure);
 
-    const aspect = 432 / 604; // Matches our generated standee PNG aspect
-    const H = meta.height;
+    // Base standees are portrait cut-outs; expression art is mostly wider busts,
+    // so fit those into the same footprint.
+    const img = tex.image;
+    const aspect = isBase || !img?.width ? 432 / 604 : img.width / img.height;
+    const H = isBase ? meta.height : Math.min(meta.height * 0.92, 1.95 / aspect);
     const W = H * aspect;
     const planeGeo = new THREE.PlaneGeometry(W, H);
 
@@ -419,7 +447,7 @@ export function createVfx(sceneApi, bannerEl) {
     figure.add(front);
 
     // Physical 2.5D thickness slices (solid gold/cream die-cut edge using RGBA silhouette mask!)
-    const maskTex = standeeMaskTex[kind] || tex;
+    const maskTex = standeeMaskTex[key] || tex;
     const edgeMat = new THREE.MeshStandardMaterial({
       color: meta.edgeColor,
       map: maskTex,
@@ -490,7 +518,7 @@ export function createVfx(sceneApi, bannerEl) {
         if (miniFlag) { miniFlag.visible = false; miniFlag.rotation.set(0, 0, 0); }
       },
     };
-    standeePool[kind] = root;
+    standeePool[key] = root;
     return root;
   }
 
@@ -812,7 +840,9 @@ export function createVfx(sceneApi, bannerEl) {
     }
 
     // Full mode: crisp 2.5D illustrated standee pop-up!
-    const g = getStandee(kind);
+    const wanted = MOOD_ART[`${kind === 'tig' && as === 'esc' ? 'tig-esc' : kind}:${mood}`];
+    const artKey = wanted && hasArt(wanted) ? wanted : null;
+    const g = getStandee(artKey || kind);
     g.userData.reset();
     if (g.parent) g.parent.remove(g);
     g.position.copy(base);
@@ -833,10 +863,12 @@ export function createVfx(sceneApi, bannerEl) {
     };
 
     if (mood === 'dumped') {
-      g.scale.setScalar(0.58);
-      g.userData.frontMat.color.setHex(0xa29c90);
-      g.userData.frontMat.emissiveIntensity = 0.06;
+      g.scale.setScalar(artKey ? 0.72 : 0.58);
+      g.userData.frontMat.color.setHex(artKey ? 0xd6d0c4 : 0xa29c90);
+      g.userData.frontMat.emissiveIntensity = artKey ? 0.14 : 0.06;
       if (g.userData.sunburst) g.userData.sunburst.visible = false;
+    } else if (artKey) {
+      // the expression art already carries the emotion
     } else if (mood === 'sweat' || mood === 'scared') {
       g.userData.frontMat.color.setHex(0xdde6f2);
       g.userData.frontMat.emissiveIntensity = 0.14;
@@ -895,7 +927,7 @@ export function createVfx(sceneApi, bannerEl) {
     sfx.shrink();
     particleBurst(from.clone().add(V3(0, 0.5, 0)), 'drop', 16, { color: 0x8ef2ff, speed: 2.2, up: 2.6, size: 0.26, additive: false, opacity: 0.9 });
     if (mode !== 'full') return tween(0.35, () => {}, lin);
-    const g = getStandee('sk');
+    const g = getStandee(hasArt('sk-sad') ? 'sk-sad' : 'sk');
     g.userData.reset();
     if (g.parent) g.parent.remove(g);
     g.position.copy(from);
@@ -930,6 +962,56 @@ export function createVfx(sceneApi, bannerEl) {
       if (g.parent) g.parent.remove(g);
       g.userData.reset();
       particleBurst(to.clone().add(V3(0, 0.6, 0)), 'star', 14, { color: 0x85f2e6, speed: 2.2, up: 2.2, size: 0.3 });
+    });
+  }
+
+  // Short expression pop-up for trick-end reactions (joy, sulking, panic...).
+  const POP_MOTION = {
+    joy: (t, u) => {
+      u.figure.position.y = 0.09 + Math.abs(Math.sin(t * 10)) * 0.14;
+      u.figure.rotation.z = Math.sin(t * 8) * 0.06;
+    },
+    sad: (t, u) => {
+      u.figure.rotation.z = 0.12 + Math.sin(t * 2.5) * 0.03;
+      u.figure.scale.set(1.04, 0.95, 1);
+    },
+    panic: (t, u) => {
+      u.figure.rotation.z = Math.sin(t * 34) * 0.06;
+      u.figure.position.x = Math.sin(t * 17) * 0.05;
+    },
+  };
+  function popStandee(key, pos, { scale = 0.8, motion = 'joy', hold = 0.6, mode = 'full' } = {}) {
+    if (mode !== 'full' || !hasArt(key)) return Promise.resolve();
+    const g = getStandee(key);
+    g.userData.reset();
+    if (g.parent) g.parent.remove(g);
+    const b = pos.clone(); b.y = TABLE_Y + 0.04;
+    g.position.copy(b);
+    g.scale.setScalar(scale);
+    world.add(g);
+    const u = g.userData;
+    const inT = 0.2;
+    const outT = 0.2;
+    const total = inT + hold + outT;
+    const move = POP_MOTION[motion] || POP_MOTION.joy;
+    return tween(total, (k) => {
+      const t = k * total;
+      if (t < inT) {
+        const e = easeBack(t / inT);
+        u.pedestal.scale.setScalar(Math.min(1, t / inT * 1.6));
+        u.figure.rotation.x = -(Math.PI * 0.45) * (1 - Math.min(1, e));
+        u.figure.scale.set(1, Math.max(0.05, e), 1);
+      } else if (t < inT + hold) {
+        move(t - inT, u);
+      } else {
+        const q = (t - inT - hold) / outT;
+        u.figure.rotation.x = -(Math.PI * 0.48) * q * q;
+        u.figure.scale.setScalar(Math.max(0.01, 1 - q * q));
+        u.pedestal.scale.setScalar(Math.max(0.01, 1 - q));
+      }
+    }, lin).then(() => {
+      if (g.parent) g.parent.remove(g);
+      g.userData.reset();
     });
   }
 
@@ -1005,6 +1087,7 @@ export function createVfx(sceneApi, bannerEl) {
     medallionCheer,
     showBanner,
     kingShrink,
+    popStandee,
     coinsTo,
     bustCloud,
     targetHit,
