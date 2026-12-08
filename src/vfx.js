@@ -19,12 +19,17 @@ const STANDEE_URLS = {
 };
 
 // Expression art for situational moods: key = '<kind>-<expression>',
-// file = assets/moods/standee-<key>.webp. Swap a file to change a face.
-const MOOD_ART_KEYS = [
+// file = assets/moods/standee-<key>.<ext>. Swap a file to change a face.
+const MOOD_ART_PNG = [
   'pir-smug', 'pir-scared', 'pir-crouch', 'pir-cheer', 'pir-sad',
-  'sk-scared', 'sk-sad', 'mer-hunt', 'mer-sad', 'mer-joy', 'tig-sad', 'esc-panic',
+  'sk-scared', 'sk-sad', 'esc-panic',
 ];
-for (const key of MOOD_ART_KEYS) STANDEE_URLS[key] = `./assets/moods/standee-${key}.webp`;
+const MOOD_ART_WEBP = [
+  'mer-hunt', 'mer-sad', 'mer-joy', 'tig-sad',
+];
+const MOOD_ART_KEYS = [...MOOD_ART_PNG, ...MOOD_ART_WEBP];
+for (const key of MOOD_ART_PNG) STANDEE_URLS[key] = `./assets/moods/standee-${key}.png`;
+for (const key of MOOD_ART_WEBP) STANDEE_URLS[key] = `./assets/moods/standee-${key}.webp`;
 
 // Which expression a card wears for an entry mood (missing = the card's own art).
 const MOOD_ART = {
@@ -34,8 +39,11 @@ const MOOD_ART = {
   'sk:sweat': 'sk-scared',
   'sk:scared': 'sk-scared',
   'mer:hunt': 'mer-hunt',
+  'mer:sweat': 'mer-sweat',
   'mer:dumped': 'mer-sad',
+  'tig:sweat': 'tig-sweat',
   'tig:dumped': 'tig-sad',
+  'tig-esc:calm': 'tig-panic',
 };
 
 // --- Procedural Particle & Ribbon Textures (created once) ---
@@ -420,11 +428,12 @@ export function createVfx(sceneApi, bannerEl) {
     figure.position.y = 0.09;
     root.add(figure);
 
-    // Base standees are portrait cut-outs; expression art is mostly wider busts,
-    // so fit those into the same footprint.
+    // Use native texture aspect ratio so both 1:1 chibi standees and portrait cut-outs render undistorted.
     const img = tex.image;
-    const aspect = isBase || !img?.width ? 432 / 604 : img.width / img.height;
-    const H = isBase ? meta.height : Math.min(meta.height * 0.92, 1.95 / aspect);
+    const aspect = img?.width && img?.height ? img.width / img.height : 432 / 604;
+    const H = isBase
+      ? Math.min(meta.height, 2.08 / Math.max(0.75, aspect))
+      : Math.min(meta.height * 0.96, 2.02 / Math.max(0.75, aspect));
     const W = H * aspect;
     const planeGeo = new THREE.PlaneGeometry(W, H);
 
@@ -1077,6 +1086,7 @@ export function createVfx(sceneApi, bannerEl) {
 
   return {
     preloadStandees,
+    isBusy: () => particles.length > 0,
     runSpecial,
     ringWave,
     lightPillar,

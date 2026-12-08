@@ -32,10 +32,17 @@ export const easeBack = (k) => {
 export const lin = (k) => k;
 
 export function createScene(canvas, speedGetter) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const isMobile = (window.matchMedia?.('(pointer: coarse)').matches ?? false)
+    || Math.min(window.innerWidth, window.innerHeight) < 680;
+  const maxDpr = isMobile ? 1.35 : 2;
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: !isMobile || (window.devicePixelRatio || 1) < 2,
+    powerPreference: isMobile ? 'default' : 'high-performance',
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
 
@@ -52,7 +59,8 @@ export function createScene(canvas, speedGetter) {
   const moonLight = new THREE.DirectionalLight(0xaec8ff, 1.05);
   moonLight.position.set(-8, 15, -7);
   moonLight.castShadow = true;
-  moonLight.shadow.mapSize.set(1024, 1024);
+  const moonShadowRes = isMobile ? 512 : 1024;
+  moonLight.shadow.mapSize.set(moonShadowRes, moonShadowRes);
   moonLight.shadow.bias = -0.0004;
   Object.assign(moonLight.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 2, far: 38 });
   scene.add(moonLight);
@@ -62,12 +70,14 @@ export function createScene(canvas, speedGetter) {
   rimLight.position.set(7, 5, 6);
   scene.add(rimLight);
 
-  // Main warm overhead brass lantern light
+  // Main warm overhead brass lantern light (skip 6-face point shadow passes on mobile)
   const lanternLight = new THREE.PointLight(0xffbc62, 68, 22, 1.85);
   lanternLight.position.set(0, 4.55, 0.25);
-  lanternLight.castShadow = true;
-  lanternLight.shadow.mapSize.set(1024, 1024);
-  lanternLight.shadow.bias = -0.0005;
+  lanternLight.castShadow = !isMobile;
+  if (!isMobile) {
+    lanternLight.shadow.mapSize.set(1024, 1024);
+    lanternLight.shadow.bias = -0.0005;
+  }
   scene.add(lanternLight);
 
   // Accent light controlled by special card VFX
@@ -212,7 +222,7 @@ export function createScene(canvas, speedGetter) {
     yard.rotation.y = x < 0 ? 0.28 : -0.28;
     world.add(yard);
 
-    const sailGeo = new THREE.PlaneGeometry(7 * s, 5.8 * s, 10, 8);
+    const sailGeo = new THREE.PlaneGeometry(7 * s, 5.8 * s, isMobile ? 5 : 8, isMobile ? 4 : 6);
     const sailMat = new THREE.MeshStandardMaterial({ map: sailTex, side: THREE.DoubleSide, roughness: 0.94 });
     const sail = new THREE.Mesh(sailGeo, sailMat);
     sail.position.set(x, 9.1 * s, z + 0.35);
@@ -434,7 +444,8 @@ export function createScene(canvas, speedGetter) {
   lanternGroup.add(lanternBot);
 
   // --- Moonlit Ocean & Night Sky ---
-  const seaGeo = new THREE.PlaneGeometry(240, 240, 64, 64);
+  const seaSegs = isMobile ? 28 : 48;
+  const seaGeo = new THREE.PlaneGeometry(240, 240, seaSegs, seaSegs);
   const sea = new THREE.Mesh(
     seaGeo,
     new THREE.MeshStandardMaterial({ color: 0x0a2748, roughness: 0.28, metalness: 0.35, flatShading: true })
@@ -644,16 +655,42 @@ export function createScene(canvas, speedGetter) {
     camera.updateProjectionMatrix();
   }
 
-  // --- Render Loop ---
+  // --- Render Loop (adaptive FPS + throttled CPU wave/sail updates + hidden-tab pause) ---
   const frameHooks = new Set();
   function onFrame(fn) {
     frameHooks.add(fn);
     return () => frameHooks.delete(fn);
   }
 
+  let demandFn = null;
+  function setDemandFn(fn) {
+    demandFn = fn;
+  }
+
+  const _dirToLook = new THREE.Vector3();
+  const waveInterval = isMobile ? 0.08 : 0.045;
+  const idleFrameMs = isMobile ? 50 : 38;
+  let waveAccum = waveInterval;
   let last = performance.now();
+  let lastRender = 0;
   let elapsed = 0;
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) last = performance.now();
+  });
+
   function loop(now) {
+    requestAnimationFrame(loop);
+    if (document.hidden) return;
+
+    const highActivity = tweens.length > 0
+      || camFx.shakeMag > 0.001
+      || fxLight.intensity > 0.01
+      || (demandFn ? demandFn() : false);
+
+    if (!highActivity && now - lastRender < idleFrameMs) return;
+    lastRender = now;
+
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
     elapsed += dt;
@@ -682,25 +719,28 @@ export function createScene(canvas, speedGetter) {
     const flicker = Math.sin(t * 6.5) * 3.2 + Math.sin(t * 13.7) * 1.6;
     lanternLight.intensity = Math.max(12, 68 + flicker + lanternBias);
 
-    // Subtle ocean waves
-    const pa = seaGeo.attributes.position;
-    for (let i = 0; i < pa.count; i++) {
-      const x = seaBase[i * 3];
-      const y = seaBase[i * 3 + 1];
-      pa.array[i * 3 + 2] = Math.sin(x * 0.11 + t * 0.85) * 0.42 + Math.cos(y * 0.14 + t * 0.65) * 0.36;
-    }
-    pa.needsUpdate = true;
-
-    // Subtle sail billow
-    for (const s of sails) {
-      const sp = s.geo.attributes.position;
-      for (let i = 0; i < sp.count; i++) {
-        const bx = s.base[i * 3];
-        const by = s.base[i * 3 + 1];
-        const edge = 1 - Math.abs(by) / 3.2;
-        sp.array[i * 3 + 2] = Math.max(0, edge) * (0.55 + Math.sin(t * 1.4 + bx * 0.5 + s.phase) * 0.18);
+    // Throttled CPU ocean wave & sail billow updates (~12.5Hz mobile / ~22Hz desktop)
+    waveAccum += dt;
+    if (waveAccum >= waveInterval) {
+      waveAccum = 0;
+      const pa = seaGeo.attributes.position;
+      for (let i = 0; i < pa.count; i++) {
+        const x = seaBase[i * 3];
+        const y = seaBase[i * 3 + 1];
+        pa.array[i * 3 + 2] = Math.sin(x * 0.11 + t * 0.85) * 0.42 + Math.cos(y * 0.14 + t * 0.65) * 0.36;
       }
-      sp.needsUpdate = true;
+      pa.needsUpdate = true;
+
+      for (const s of sails) {
+        const sp = s.geo.attributes.position;
+        for (let i = 0; i < sp.count; i++) {
+          const bx = s.base[i * 3];
+          const by = s.base[i * 3 + 1];
+          const edge = 1 - Math.abs(by) / 3.2;
+          sp.array[i * 3 + 2] = Math.max(0, edge) * (0.55 + Math.sin(t * 1.4 + bx * 0.5 + s.phase) * 0.18);
+        }
+        sp.needsUpdate = true;
+      }
     }
 
     // Smooth camera parallax + zoom push + damped shake
@@ -708,9 +748,9 @@ export function createScene(canvas, speedGetter) {
     pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 4);
     camFx.push += (camFx.pushTarget - camFx.push) * Math.min(1, dt * 7);
 
-    const dirToLook = new THREE.Vector3().subVectors(camLook, camBase).normalize();
+    _dirToLook.subVectors(camLook, camBase).normalize();
     camera.position.copy(camBase)
-      .addScaledVector(dirToLook, camFx.push);
+      .addScaledVector(_dirToLook, camFx.push);
     camera.position.x += pointer.x * 0.22;
     camera.position.y -= pointer.y * 0.12;
 
@@ -727,7 +767,6 @@ export function createScene(canvas, speedGetter) {
 
     for (const fn of frameHooks) fn(dt, t);
     renderer.render(scene, camera);
-    requestAnimationFrame(loop);
   }
 
   window.addEventListener('resize', fit);
@@ -744,8 +783,10 @@ export function createScene(canvas, speedGetter) {
     TABLE_Y,
     TABLE_R,
     FELT_R,
+    isMobile,
     tween,
     onFrame,
+    setDemandFn,
     fit,
     shakeCamera,
     pulseCameraZoom,

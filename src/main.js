@@ -27,6 +27,11 @@ let fxMode = FX_MODES.includes(localStorage.getItem(LS_FX)) ? localStorage.getIt
 const sceneApi = createScene($('#scene-canvas'), () => SPEED);
 const { world, camera, TABLE_Y, tween, onFrame, createSeatMedallion, updateSeatChips, disposeSeatMedallion } = sceneApi;
 const vfx = createVfx(sceneApi, $('#fx-banner'));
+sceneApi.setDemandFn(() => (
+  vfx.isBusy()
+  || !!dragGhost
+  || (!!view && view.phase === 'play' && view.turn === view.you && !sceneApi.isMobile)
+));
 
 // --- State ---
 let view = null;
@@ -60,6 +65,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms * SPEED));
 function buzz(ms) {
   try { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); } catch {}
 }
+
+// --- Screen Wake Lock (prevents phone sleep during active games / online lobby) ---
+let wakeLock = null;
+let wantWakeLock = false;
+async function keepAwake() {
+  wantWakeLock = true;
+  if (wakeLock || document.hidden || !navigator.wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch {}
+}
+function releaseWakeLock() {
+  wantWakeLock = false;
+  try { wakeLock?.release(); } catch {}
+  wakeLock = null;
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && wantWakeLock) keepAwake();
+});
 
 // --- Seat Geometry (always places `view.you` at bottom center facing camera) ---
 function seatAngle(seat, you, n) {
@@ -423,7 +448,10 @@ async function playTrickOutcome(v, w) {
     } else if (e.type === 'exact') {
       if (showFx) vfx.targetHit(medallionPos(e.seat));
       const wr = recAt(v.trick, SK.trickWinner(v.trick));
-      if (showFx && wr && wr.card.t === 'pir') await vfx.popStandee('pir-cheer', wr.to, { scale: 0.75, motion: 'joy', hold: 0.55, mode: fxMode });
+      if (showFx && wr) {
+        if (wr.card.t === 'pir') await vfx.popStandee('pir-cheer', wr.to, { scale: 0.75, motion: 'joy', hold: 0.55, mode: fxMode });
+        else if (wr.card.t === 'esc') await vfx.popStandee('esc-joy', wr.to, { scale: 0.75, motion: 'joy', hold: 0.55, mode: fxMode });
+      }
       if (isMe(e.seat)) vfx.showBanner('🎯 예측 달성!', '이제부터는 지면 됩니다', '#9cffb8', 1200);
       else saySeat(e.seat, '🎯 딱 맞췄다!', 1300);
     } else if (e.type === 'bust' || e.type === 'zeroBust') {
@@ -515,6 +543,7 @@ const session = createSession({
     resolvedTrickKey = null;
     clearCast();
     setMusicActive(false);
+    releaseWakeLock();
     hidePopups();
     closeModal();
     $('#hud-top').classList.remove('on');
@@ -530,6 +559,7 @@ const session = createSession({
     sessionMode = m;
     noticeText = msg || '';
     setMusicActive(false);
+    keepAwake();
     hidePopups();
     closeModal();
     $('#hud-top').classList.remove('on');
@@ -546,6 +576,7 @@ const session = createSession({
     $('#lobby-overlay').classList.remove('on');
     $('#hud-top').classList.add('on');
     setMusicActive(true);
+    keepAwake();
     applyGameState(v);
   },
 });
@@ -811,20 +842,29 @@ function layoutHand() {
   });
 }
 
-function renderHand(v, deal = false) {
+function renderHand(v, deal = false, focusCardId = null) {
   const dock = $('#hand-dock');
+  const prevFocusId = focusCardId ?? (document.activeElement?.closest?.('.hcard')?.dataset?.id || null);
   dock.innerHTML = '';
   const myTurn = v.phase === 'play' && v.turn === v.you;
   const okSet = new Set(myTurn ? v.playable : []);
 
   v.hand.forEach((c, i) => {
     const canPlay = myTurn && okSet.has(c.id);
-    const el = document.createElement('div');
-    el.className = 'hcard' + (canPlay ? ' ok' : '') + (myTurn && !canPlay ? ' dim' : '') + (c.id === selectedCardId ? ' sel' : '');
+    const isSel = c.id === selectedCardId;
+    const cardLabel = c.t === 's' ? `${SUIT_NAME[c.suit]} ${c.n}` : (SPECIAL_META[c.t]?.name || c.t);
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'hcard' + (canPlay ? ' ok' : '') + (myTurn && !canPlay ? ' dim' : '') + (isSel ? ' sel' : '');
     el.dataset.id = c.id;
+    el.disabled = !canPlay;
+    el.setAttribute('aria-pressed', String(isSel));
+    el.setAttribute('aria-label', canPlay
+      ? `${cardLabel}${isSel ? ' (선택됨, 엔터로 내기)' : ' (낼 수 있음)'}`
+      : `${cardLabel} (지금 낼 수 없음)`);
     const img = new Image();
     img.src = getCardURL(c);
-    img.alt = c.t === 's' ? `${SUIT_NAME[c.suit]} ${c.n}` : (SPECIAL_META[c.t]?.name || c.t);
+    img.alt = '';
     img.draggable = false;
     el.appendChild(img);
 
@@ -834,14 +874,46 @@ function renderHand(v, deal = false) {
     }
     if (canPlay) {
       el.addEventListener('pointerdown', (e) => startCardDrag(e, el, c.id));
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          unlockAudio();
+          if (selectedCardId === c.id) {
+            tryPlayCard(c.id, true);
+          } else {
+            selectedCardId = c.id;
+            sfx.select();
+            renderHand(view, false, c.id);
+            syncActionPanels(view);
+          }
+          return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+          const playableBtns = [...dock.querySelectorAll('.hcard.ok')];
+          if (!playableBtns.length) return;
+          e.preventDefault();
+          const curIdx = playableBtns.indexOf(el);
+          let nextIdx = curIdx;
+          if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + playableBtns.length) % playableBtns.length;
+          else if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % playableBtns.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = playableBtns.length - 1;
+          playableBtns[nextIdx]?.focus();
+        }
+      });
     }
     dock.appendChild(el);
   });
   layoutHand();
   requestAnimationFrame(layoutHand);
+
+  if (prevFocusId && myTurn && okSet.has(prevFocusId)) {
+    const target = dock.querySelector(`.hcard.ok[data-id="${CSS.escape(prevFocusId)}"]`);
+    if (target) target.focus({ preventScroll: true });
+  }
 }
 
-function tryPlayCard(cardId) {
+function tryPlayCard(cardId, fromKeyboard = false) {
   if (!view || view.phase !== 'play' || view.turn !== view.you) return false;
   if (!view.playable.includes(cardId)) return false;
   const c = view.hand.find((x) => x.id === cardId);
@@ -852,6 +924,7 @@ function tryPlayCard(cardId) {
     selectedCardId = null;
     layoutHand();
     syncActionPanels(view);
+    if (fromKeyboard) $('#tig-panel [data-tig="pir"]')?.focus();
     return true;
   }
   selectedCardId = null;
@@ -952,6 +1025,24 @@ $('#tig-panel').addEventListener('click', (e) => {
   $('#tig-panel').classList.remove('on');
   if (v !== 'cancel' && id) session.sendPlay(id, v);
   else if (view) syncActionPanels(view);
+});
+
+// Keyboard Escape cancels selection / Tigress choice / info modals
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (tigPendingId) {
+    tigPendingId = null;
+    $('#tig-panel').classList.remove('on');
+    if (view) syncActionPanels(view);
+  } else if (selectedCardId) {
+    selectedCardId = null;
+    if (view) {
+      renderHand(view, false);
+      syncActionPanels(view);
+    }
+  } else if (modalKind === 'score' || modalKind === 'audio') {
+    closeModal();
+  }
 });
 
 // --- Lobby Overlay ---
