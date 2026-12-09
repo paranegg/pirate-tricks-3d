@@ -455,6 +455,7 @@ async function playTrickOutcome(v, w) {
       if (showFx && wr) {
         if (wr.card.t === 'pir') await vfx.popStandee('pir-cheer', wr.to, { scale: 0.8, motion: 'joy', hold: 0.95, mode: fxMode });
         else if (wr.card.t === 'esc') await vfx.popStandee('esc-joy', wr.to, { scale: 0.8, motion: 'joy', hold: 0.95, mode: fxMode });
+        else if (wr.card.t === 'mer') await vfx.popStandee('mer-joy', wr.to, { scale: 0.8, motion: 'joy', hold: 0.95, mode: fxMode });
       }
       if (isMe(e.seat)) vfx.showBanner('🎯 예측 달성!', '이제부터는 지면 완벽합니다', '#9cffb8', 1900);
       else saySeat(e.seat, '🎯 딱 맞췄다!', 1500);

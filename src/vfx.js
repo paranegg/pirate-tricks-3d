@@ -24,6 +24,7 @@ const STANDEE_URLS = {
 const MOOD_ART_KEYS = [
   'pir-smug', 'pir-scared', 'pir-crouch', 'pir-cheer', 'pir-sad',
   'sk-scared', 'sk-sad',
+  'mer-hunt', 'mer-joy', 'mer-sweat', 'mer-sad',
   'tig-sad', 'tig-sweat', 'tig-panic',
   'esc-panic', 'esc-joy',
 ];
@@ -44,6 +45,7 @@ const MOOD_ART = {
   'sk:sweat': 'sk-scared',
   'sk:scared': 'sk-scared',
   'mer:hunt': 'mer-hunt',
+  'mer:steal': 'mer-hunt',
   'mer:sweat': 'mer-sweat',
   'mer:dumped': 'mer-sad',
   'tig:sweat': 'tig-sweat',
