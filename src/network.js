@@ -1,4 +1,4 @@
-/* Unified Solo (offline bots) + Online Multiplayer (PeerJS + Metered TURN) session controller.
+/* Unified Solo (offline bots) + Online Multiplayer (PeerJS + optional TURN) session controller.
    Host-authoritative engine compatible with pirate-tricks protocol. */
 
 import { SK } from './engine.js';
@@ -6,75 +6,82 @@ import { SK } from './engine.js';
 const ACTIVE_ROOM = 'pirate3d_active_room';
 const BOT_NAMES = ['선장 잭', '붉은수염', '앤 보니', '검은수염', '키드', '메리 리드', '바르바로사', '해골이'];
 
-const TURN_CREDENTIALS_URL = '';
-const TURN_SERVERS = [{
-  urls: [
-    'turn:global.relay.metered.ca:80',
-    'turn:global.relay.metered.ca:80?transport=tcp',
-    'turn:global.relay.metered.ca:443',
-    'turns:global.relay.metered.ca:443?transport=tcp',
-  ],
-  username: 'ca48fe25100d69ff2c575841',
-  credential: 'sJLMCiNfVzAgggie',
-}];
+// Network (ICE). An empty path means this static build has no TURN issuer.
+// See TURN.md before enabling a same-origin HTTPS endpoint. Never embed keys.
+const TURN_CREDENTIALS_PATH = '';
+const RELAY_UNAVAILABLE = '중계 전용 연결을 사용할 수 없어요. 주소에서 relay=1을 지우고 다시 시도해 주세요.';
 const STUN_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.relay.metered.ca:80' },
 ];
 
-let turnPromise = null;
-function turnSource() {
-  return new URLSearchParams(location.search).get('turn') || TURN_CREDENTIALS_URL;
+// Only accept plain TURN hostnames, optional ports and WebRTC transports.
+function validTurnUrl(url) {
+  if (typeof url !== 'string') return false;
+  const match = /^turns?:[a-z0-9.-]+(?::([0-9]{1,5}))?(?:\?transport=(?:tcp|udp))?$/i.exec(url);
+  return !!match && (!match[1] || (+match[1] > 0 && +match[1] <= 65535));
 }
-function hasTurn() {
-  return !!turnSource() || TURN_SERVERS.length > 0;
-}
-function loadTurnServers() {
-  const url = turnSource();
-  if (!url) return Promise.resolve(TURN_SERVERS);
-  if (!turnPromise) {
-    turnPromise = (async () => {
-      const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 5000);
-      try {
-        const res = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const list = await res.json();
-        const servers = (Array.isArray(list) ? list : list.iceServers || [])
-          .filter((s) => s && s.urls && String(s.urls).includes('turn'));
-        if (!servers.length) throw new Error('empty');
-        return servers;
-      } finally {
-        clearTimeout(t);
-      }
-    })().catch(() => {
-      turnPromise = null;
-      return TURN_SERVERS;
+
+async function loadTurnServers() {
+  if (!TURN_CREDENTIALS_PATH || location.protocol !== 'https:') return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const url = new URL(TURN_CREDENTIALS_PATH, location.origin);
+    if (!TURN_CREDENTIALS_PATH.startsWith('/') || url.origin !== location.origin ||
+        url.username || url.password || url.search || url.hash) return [];
+    const response = await fetch(url, {
+      method: 'POST', mode: 'same-origin', credentials: 'same-origin',
+      redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+      signal: controller.signal,
     });
+    if (!response.ok) return [];
+    const { iceServers, expiresAt } = await response.json();
+    const ttl = expiresAt - Date.now();
+    if (!Number.isSafeInteger(expiresAt) || ttl < 60000 || ttl > 48 * 3600000 ||
+        !Array.isArray(iceServers)) return [];
+    const servers = [];
+    for (const server of iceServers) {
+      if (!server || typeof server.username !== 'string' || !server.username.trim() ||
+          typeof server.credential !== 'string' || !server.credential.trim()) continue;
+      const urls = [server.urls].flat().filter(validTurnUrl);
+      if (urls.length) servers.push({ urls, username: server.username, credential: server.credential });
+    }
+    return servers;
+  } catch {
+    return []; // Preserve direct connections without logging a sensitive response.
+  } finally {
+    clearTimeout(timer);
   }
-  return turnPromise;
 }
 
 async function peerOptions() {
+  const q = new URLSearchParams(location.search);
+  const relayOnly = q.get('relay') === '1';
   const turn = await loadTurnServers();
-  const opts = { config: { iceServers: [...STUN_SERVERS, ...turn], sdpSemantics: 'unified-plan' } };
-  const local = new URLSearchParams(location.search).get('peer');
+  if (relayOnly && !turn.length) return null;
+  const opts = { config: {
+    iceServers: [...STUN_SERVERS, ...turn],
+    iceTransportPolicy: relayOnly ? 'relay' : 'all',
+    sdpSemantics: 'unified-plan',
+  } };
+  // Keep support for a local PeerServer with ?peer=127.0.0.1:9000.
+  const local = q.get('peer');
   if (local) {
     const [host, port] = local.split(':');
     Object.assign(opts, { host, port: Number(port) || 9000, path: '/myapp', secure: false });
   }
   return opts;
 }
+// End ICE configuration.
 
 function peerRoomId(code) {
   return 'pirate-tricks-3d-' + code;
 }
 
 function p2pFailText() {
-  return '방장 기기까지 연결 통로를 만들지 못했습니다. 서로 다른 네트워크(LTE/와이파이)에서는 중계 서버가 필요한데'
-    + (hasTurn() ? ' 중계 서버도 응답하지 않았습니다.' : ' 아직 중계 서버가 설정되지 않았습니다.')
-    + ' 같은 와이파이에서 다시 시도해 보세요.';
+  return '방장 기기에 연결하지 못했어요. 서로 다른 네트워크에서는 중계 서버가 필요할 수 있어요. 같은 와이파이에서 다시 시도해 보세요.';
 }
 
 function peerErrorText(e, role) {
@@ -128,6 +135,7 @@ export function createSession(callbacks) {
   let botTimer = null;
   let trickTimer = null;
   let flowToken = 0;
+  let peerAttempt = 0;
   // Trick-end animation acks from clients: the host waits for every connected
   // player's screen to finish its trick-end show before clearing the table.
   let ackKey = '';
@@ -145,6 +153,7 @@ export function createSession(callbacks) {
   }
 
   function destroyPeer() {
+    peerAttempt++;
     if (peer && !peer.destroyed) {
       try { peer.destroy(); } catch {}
     }
@@ -194,7 +203,10 @@ export function createSession(callbacks) {
     myName = (saved?.name || name || '방장').slice(0, 10);
     onStatusMsg(saved ? '이전 방에 다시 연결하는 중...' : '온라인 방을 만드는 중...');
     roomCode = saved?.code || String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, '0');
+    const attemptId = ++peerAttempt;
     const opts = await peerOptions();
+    if (attemptId !== peerAttempt) return;
+    if (!opts) { leaveToHome(RELAY_UNAVAILABLE); return; }
     const current = new window.Peer(peerRoomId(roomCode), opts);
     peer = current;
 
@@ -427,7 +439,10 @@ export function createSession(callbacks) {
     roomCode = code;
     lastJoinCode = code;
     onStatusMsg(restoring ? '이전 방에 다시 연결하는 중...' : attempt ? '연결이 안 돼서 한 번 더 시도하는 중...' : '방에 접속하는 중...');
+    const attemptId = ++peerAttempt;
     const opts = await peerOptions();
+    if (attemptId !== peerAttempt) return;
+    if (!opts) { leaveToHome(RELAY_UNAVAILABLE); return; }
     if (peer && !peer.destroyed && mode !== 'host') {
       try { peer.destroy(); } catch {}
     }
